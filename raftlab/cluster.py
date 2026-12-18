@@ -1,0 +1,235 @@
+"""Tick-driven Raft cluster with a readable event timeline and live
+safety-invariant checking.
+
+Each tick the cluster
+
+1. delivers every network message that is due (in deterministic order)
+   to its live destination node and sends the replies,
+2. ticks every live node in id order and sends what they emit,
+3. checks the Raft safety properties and records state changes.
+
+Invariants checked every tick (violations are collected in
+``cluster.violations``; a correct implementation leaves it empty):
+
+* **Election safety** -- at most one leader per term, ever.
+* **State machine safety / no overwrite** -- once an index is committed on
+  any node, every node that has committed that index holds the identical
+  entry, and no node's log ever changes an entry at or below its own
+  commit index.
+* **Leader completeness (observable form)** -- the leader of a term holds
+  every entry committed in earlier terms.
+"""
+
+import random
+
+from .network import Network
+from .node import LEADER, RaftNode
+
+
+class Cluster:
+    def __init__(self, n=5, seed=0, min_latency=1, max_latency=3,
+                 drop_rate=0.0, election_timeout=(15, 30),
+                 heartbeat_interval=5):
+        if n < 1:
+            raise ValueError("need at least one node")
+        self.seed = seed
+        master = random.Random(seed)
+        self.ids = list(range(1, n + 1))
+        self.network = Network(seed=master.randrange(2 ** 32),
+                               min_latency=min_latency,
+                               max_latency=max_latency, drop_rate=drop_rate)
+        self.nodes = {}
+        for nid in self.ids:
+            self.nodes[nid] = RaftNode(
+                nid, self.ids, random.Random(master.randrange(2 ** 32)),
+                election_timeout=election_timeout,
+                heartbeat_interval=heartbeat_interval,
+                log_event=self._node_event)
+        self.now = 0
+        self.timeline = []           # (tick, text)
+        self.violations = []
+        self.leaders_by_term = {}    # term -> node id
+        self.committed = {}          # index -> (term, command), cluster-wide
+        self._commit_seen = {nid: 0 for nid in self.ids}
+        self._crashed = set()
+        self._next_cmd = 0
+
+    # ------------------------------------------------------------------
+    # timeline
+
+    def _node_event(self, node, text):
+        self.timeline.append((self.now, "node %d %s" % (node.id, text)))
+
+    def note(self, text):
+        self.timeline.append((self.now, "** " + text))
+
+    def format_timeline(self, limit=None):
+        rows = self.timeline if limit is None else self.timeline[:limit]
+        return "\n".join("t=%5d  %s" % (t, text) for t, text in rows)
+
+    # ------------------------------------------------------------------
+    # running
+
+    def _send_all(self, msgs):
+        for m in msgs:
+            self.network.send(self.now, m)
+
+    def step(self):
+        self.now += 1
+        for msg in self.network.deliver_due(self.now):
+            node = self.nodes[msg["dst"]]
+            self._send_all(node.receive(msg))
+        for nid in self.ids:
+            if nid in self._crashed:
+                continue
+            self._send_all(self.nodes[nid].tick())
+        self._check_invariants()
+
+    def run(self, ticks):
+        for _ in range(ticks):
+            self.step()
+        return self
+
+    def run_until(self, predicate, max_ticks):
+        """Step until ``predicate(cluster)`` is true; returns ticks used or None."""
+        for k in range(1, max_ticks + 1):
+            self.step()
+            if predicate(self):
+                return k
+        return None
+
+    # ------------------------------------------------------------------
+    # observation
+
+    def live(self):
+        return [nid for nid in self.ids if nid not in self._crashed]
+
+    def leaders(self):
+        return [nid for nid in self.live() if self.nodes[nid].role == LEADER]
+
+    def leader(self):
+        """The live leader with the highest term, or None."""
+        best = None
+        for nid in self.leaders():
+            if best is None or self.nodes[nid].current_term > self.nodes[best].current_term:
+                best = nid
+        return best
+
+    def stable_leader(self, group=None):
+        """A leader recognised by a majority of the cluster (within ``group``)."""
+        group = self.live() if group is None else group
+        for nid in self.leaders():
+            if nid not in group:
+                continue
+            term = self.nodes[nid].current_term
+            backers = [p for p in group if self.nodes[p].current_term == term
+                       and self.nodes[p].leader_id == nid]
+            if len(backers) >= len(self.ids) // 2 + 1:
+                return nid
+        return None
+
+    def commit_index(self):
+        return max(self.committed) if self.committed else 0
+
+    def is_committed(self, index, term):
+        e = self.committed.get(index)
+        return e is not None and e[0] == term
+
+    def summary(self):
+        lines = ["node  role       term  log  commit  applied"]
+        for nid in self.ids:
+            n = self.nodes[nid]
+            role = "DOWN" if nid in self._crashed else n.role
+            lines.append("%4d  %-9s  %4d  %3d  %6d  %7d"
+                         % (nid, role, n.current_term, n.last_index,
+                            n.commit_index, len(n.applied)))
+        return "\n".join(lines)
+
+    # ------------------------------------------------------------------
+    # client + faults
+
+    def submit(self, command=None, node=None):
+        """Send a client command to ``node`` (default: current leader).
+
+        Returns ``(leader_id, index, term)`` when accepted, else None.
+        """
+        target = node if node is not None else self.leader()
+        if target is None or target in self._crashed:
+            return None
+        if command is None:
+            self._next_cmd += 1
+            command = "set x=%d" % self._next_cmd
+        res = self.nodes[target].client_request(command)
+        if res is None:
+            return None
+        index, term = res
+        self.timeline.append((self.now, "client -> node %d: %r at index %d "
+                              "(term %d)" % (target, command, index, term)))
+        return target, index, term
+
+    def partition(self, *groups):
+        self.network.partition(*groups)
+        self.note("partition %s" % " | ".join(str(g) for g in self.network.groups()))
+
+    def isolate(self, nid):
+        self.network.isolate(nid, self.ids)
+        self.note("isolate node %d" % nid)
+
+    def heal(self):
+        self.network.heal()
+        self.note("network healed")
+
+    def crash(self, nid):
+        self._crashed.add(nid)
+        self.network.down.add(nid)
+        self.note("node %d crashes" % nid)
+
+    def restart(self, nid):
+        self._crashed.discard(nid)
+        self.network.down.discard(nid)
+        self.nodes[nid].restart()
+        self._commit_seen[nid] = 0
+        self.note("node %d restarts (term %d, %d log entries kept)"
+                  % (nid, self.nodes[nid].current_term,
+                     self.nodes[nid].last_index))
+
+    # ------------------------------------------------------------------
+    # invariants
+
+    def _violation(self, text):
+        self.violations.append((self.now, text))
+        self.timeline.append((self.now, "!! VIOLATION: " + text))
+
+    def _check_invariants(self):
+        for nid in self.ids:
+            node = self.nodes[nid]
+            if node.role == LEADER and nid not in self._crashed:
+                prev = self.leaders_by_term.get(node.current_term)
+                if prev is None:
+                    self.leaders_by_term[node.current_term] = nid
+                    # leader completeness: holds every committed entry
+                    for idx, entry in self.committed.items():
+                        if idx > node.last_index or node.log[idx].as_tuple() != entry:
+                            self._violation("leader %d of term %d lacks committed "
+                                            "index %d" % (nid, node.current_term, idx))
+                            break
+                elif prev != nid:
+                    self._violation("two leaders in term %d: %d and %d"
+                                    % (node.current_term, prev, nid))
+            # every entry up to this node's commit index must match the
+            # cluster-wide committed record (covers "never overwritten")
+            for idx in range(1, node.commit_index + 1):
+                if idx > node.last_index:
+                    self._violation("node %d commit index beyond its log" % nid)
+                    break
+                entry = node.log[idx].as_tuple()
+                known = self.committed.get(idx)
+                if known is None:
+                    self.committed[idx] = entry
+                    if entry[1] is not None:
+                        self.timeline.append(
+                            (self.now, "committed index %d: %r (term %d)"
+                             % (idx, entry[1], entry[0])))
+                elif known != entry:
+                    self._violation("node %d index %d holds %r but %r was "
+                                    "committed" % (nid, idx, entry, known))
