@@ -1,0 +1,238 @@
+# raftlab
+
+Raft consensus running on a simulated, fault-injectable network with deterministic scenario tests.
+
+## Overview
+
+`raftlab` is a from-scratch implementation of the Raft consensus algorithm
+(leader election + log replication) wired to an in-process network
+simulator that you control: latency, message loss, partitions and node
+crashes. There are no threads, sockets or wall clocks — the whole cluster
+advances one integer tick at a time through a discrete-event message
+queue, so every run is a pure function of its seed and the faults you
+inject. That makes failures replayable: rerun a scenario with the same
+seed and you get the identical event timeline.
+
+While the cluster runs, a checker verifies Raft's safety properties on
+every tick and records any violation in the timeline.
+
+Pure Python 3.9 standard library.
+
+## Features implemented
+
+- **Network** (`raftlab/network.py`)
+  - discrete-event bus ordered by `(delivery_tick, sequence)`; seeded latency
+    in `[min_latency, max_latency]` ticks
+  - random drops (`drop_rate`), partitions into arbitrary groups (applied at
+    send time *and* to messages already in flight), `isolate`, `heal`
+  - crashed nodes silently lose their inbound mail
+  - counters for sent / delivered / dropped / partition-blocked messages
+- **Raft node** (`raftlab/node.py`) — a pure state machine: `tick()` and
+  `receive(msg)` return outgoing messages
+  - follower / candidate / leader roles, terms, randomized election
+    timeouts (15–30 ticks), heartbeats every 5 ticks
+  - RequestVote with the "candidate log at least as up-to-date" rule, one
+    vote per term
+  - AppendEntries with prev-index/term consistency check, conflict
+    truncation, batched catch-up streaming and fast next-index back-off from
+    the follower's hint
+  - commit-index advancement only for current-term entries (Raft §5.4.2),
+    plus a leader no-op on election so older entries commit promptly
+  - crash/restart that keeps only persistent state (term, vote, log);
+    the state machine is rebuilt from the log as commits are relearned
+- **Cluster** (`raftlab/cluster.py`)
+  - tick-driven runner, client `submit`, `partition` / `isolate` / `heal` /
+    `crash` / `restart`
+  - human-readable timeline: elections, leadership, client writes,
+    commits, truncations, faults
+  - live invariant checks: election safety (≤ 1 leader per term), state
+    machine safety / committed entries never overwritten, leader
+    completeness
+- **Scenarios** (`raftlab/scenarios.py`): `election`, `partition`, `heal`,
+  `churn` (randomized crashes, restarts, partitions, 2% message loss and
+  client load for 3000 ticks)
+- **CLI**: `python3 -m raftlab --scenario election|partition|heal|churn --seed 7`
+
+## Requirements
+
+- Python 3.9+ (tested on 3.9.6), no third-party packages
+
+## Running
+
+```
+$ python3 -m raftlab --scenario election --seed 7
+== raftlab scenario 'election', seed 7, 5 nodes, 88 ticks ==
+
+-- timeline (6 of 6 events) --
+t=    0  ** cluster of 5 nodes boots; everyone is a follower
+t=   20  node 4 times out, starts election for term 1
+t=   24  node 4 becomes LEADER for term 1 with votes [2, 4, 5]
+t=   45  ** node 4 crashes
+t=   60  node 3 times out, starts election for term 2
+t=   66  node 3 becomes LEADER for term 2 with votes [1, 2, 3]
+
+-- final state --
+node  role       term  log  commit  applied
+   1  follower      2    2       2        0
+   2  follower      2    2       2        0
+   3  leader        2    2       2        0
+   4  DOWN          1    1       1        0
+   5  follower      2    2       2        0
+
+messages: 90 sent, 77 delivered, 10 dropped, 0 blocked by partitions
+
+-- checks --
+  first_leader                   4
+  ticks_to_first_leader          25
+  second_leader                  3
+  ticks_to_reelection            23
+  leader_within_bound            True
+  violations                     0
+
+safety invariants: OK
+```
+
+(The 10 "dropped" messages were addressed to the crashed node.)
+
+The partition scenario cuts the leader off with one follower. The
+majority side elects node 3 and commits its writes; the three writes the
+stranded old leader accepted are never committed and get truncated when the
+network heals:
+
+```
+$ python3 -m raftlab --scenario partition --seed 7
+== raftlab scenario 'partition', seed 7, 5 nodes, 238 ticks ==
+
+-- timeline (28 of 28 events) --
+t=   20  node 4 times out, starts election for term 1
+t=   24  node 4 becomes LEADER for term 1 with votes [2, 4, 5]
+t=   25  client -> node 4: 'pre-0' at index 2 (term 1)
+...
+t=   54  ** partition [1, 4] | [2, 3, 5]
+t=   54  client -> node 4: 'lost-0' at index 5 (term 1)
+t=   56  client -> node 4: 'lost-1' at index 6 (term 1)
+t=   58  client -> node 4: 'lost-2' at index 7 (term 1)
+t=   65  node 3 times out, starts election for term 2
+t=   70  node 3 becomes LEADER for term 2 with votes [2, 3, 5]
+t=   73  client -> node 3: 'maj-0' at index 6 (term 2)
+...
+t=   92  committed index 10: 'maj-4' (term 2)
+t=  118  ** network healed
+t=  122  node 1 drops 3 conflicting entries from index 5
+t=  122  node 4 steps down (term 2)
+t=  122  node 4 drops 3 conflicting entries from index 5
+...
+-- checks --
+  old_leader                     4
+  minority                       [4, 1]
+  new_leader                     3
+  writes_committed_by_majority   5
+  majority_writes_survive_heal   True
+  stranded_writes_committed      0
+  logs_converged                 True
+  violations                     0
+
+safety invariants: OK
+```
+
+The heal scenario isolates a follower while 40 writes commit, then heals:
+
+```
+$ python3 -m raftlab --scenario heal --seed 7 --timeline 0
+...
+-- checks --
+  lagging_node                   1
+  lagger_commit_before_heal      3
+  cluster_commit_before_heal     43
+  ticks_to_catch_up              37
+  caught_up                      True
+  identical_log                  True
+  writes_committed               40
+  violations                     0
+```
+
+The churn scenario is the stress test:
+
+```
+$ python3 -m raftlab --scenario churn --seed 7 --timeline 0
+== raftlab scenario 'churn', seed 7, 5 nodes, 3201 ticks ==
+
+-- final state --
+node  role       term  log  commit  applied
+   1  follower     71  264     264      253
+   2  follower     71  264     264      253
+   3  follower     71  264     264      253
+   4  leader       71  264     264      253
+   5  follower     71  264     264      253
+
+messages: 6093 sent, 5275 delivered, 330 dropped, 486 blocked by partitions
+
+-- checks --
+  ticks                          3000
+  crashes                        9
+  partitions                     12
+  writes_accepted                253
+  writes_committed               253
+  terms_with_leader              11
+  final_commit_index             264
+  logs_converged                 True
+  violations                     0
+
+safety invariants: OK
+```
+
+Options: `--nodes N` (default 5), `--seed S`, `--timeline K` (print the
+first K events; `-1` for all, `0` for none). The exit status is non-zero
+if any safety invariant was violated.
+
+## Library use
+
+```python
+from raftlab.cluster import Cluster
+
+c = Cluster(n=5, seed=1, drop_rate=0.05)
+c.run_until(lambda cl: cl.stable_leader() is not None, max_ticks=150)
+leader, index, term = c.submit("set x=1")
+c.isolate(leader)                 # cut the leader off
+c.run(100)                        # the rest elect a new leader
+c.heal()
+c.run(100)
+print(c.is_committed(index, term), c.violations)
+print(c.format_timeline())
+```
+
+## Tests
+
+```
+$ python3 -m unittest discover -s tests -v
+...
+Ran 30 tests in 10.9s
+
+OK
+```
+
+Covered: network latency bounds, determinism, drop rate, partitions
+(including in-flight messages) and crashed destinations; node-level Raft
+rules (vote once per term, stale-log vote denial, step-down on higher
+term, log-gap rejection, conflict truncation, stale duplicate
+AppendEntries, current-term-only commit, restart semantics); a leader is
+elected within 150 ticks for 10 seeds; majority-committed writes survive a
+minority partition while minority writes never commit; a lagging node
+catches up to the identical log after healing; churn runs never overwrite
+committed entries and converge; at most one leader per term; the
+invariant checker actually catches planted violations; and whole-scenario
+determinism.
+
+## Roadmap
+
+- log compaction with snapshots and InstallSnapshot
+- PreVote and CheckQuorum (stop isolated nodes inflating terms, as seen in
+  the churn run's term numbers)
+- cluster membership changes (joint consensus)
+- linearizable reads via ReadIndex / leader leases
+- clock-skew injection and asymmetric (one-way) partitions
+- a randomized scenario fuzzer that shrinks failing fault schedules
+
+## License
+
+MIT — see [LICENSE](LICENSE).
