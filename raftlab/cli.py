@@ -1,4 +1,4 @@
-"""``python3 -m raftlab --scenario election|partition|heal|churn --seed 7``"""
+"""``python3 -m raftlab --scenario election|partition|heal|oneway|churn --seed 7``"""
 
 import argparse
 import sys

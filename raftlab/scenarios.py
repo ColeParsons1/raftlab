@@ -11,6 +11,10 @@
 * ``heal``      -- one follower is isolated while the cluster commits a
                    batch of writes; after healing it catches up to the
                    identical log.
+* ``oneway``    -- a follower can still send but hears nobody (every link
+                   into it fails).  It keeps timing out; without PreVote
+                   its ever-higher terms repeatedly depose working
+                   leaders, with PreVote the cluster ignores it.
 * ``churn``     -- randomized crashes, restarts, partitions and client
                    writes for a long run, with every safety invariant
                    checked on every tick.
@@ -140,6 +144,40 @@ def heal(seed=7, n=5, pre_vote=False,
     }
 
 
+def oneway(seed=7, n=5, pre_vote=False, check_quorum=False, fault_ticks=400):
+    c = Cluster(n=n, seed=seed, pre_vote=pre_vote, check_quorum=check_quorum)
+    _, lead = _wait_leader(c)
+    deaf = [x for x in c.ids if x != lead][0]
+    for x in c.ids:
+        if x != deaf:
+            c.block(x, deaf)
+    start_term = max(c.nodes[x].current_term for x in c.ids)
+    mark = len(c.timeline)
+    accepted = []
+    for _ in range(fault_ticks // 4):
+        res = c.submit()
+        if res is not None:
+            accepted.append(res)
+        c.run(4)
+    elections = sum(1 for _, t in c.timeline[mark:] if "becomes LEADER" in t)
+    deaf_term = c.nodes[deaf].current_term
+    c.heal()
+    _wait_leader(c)
+    c.run(60)
+    committed = sum(1 for r in accepted if c.is_committed(r[1], r[2]))
+    logs = {tuple(c.nodes[x].committed_log()) for x in c.ids}
+    return c, {
+        "deaf_node": deaf,
+        "leader_before": lead,
+        "elections_during_fault": elections,
+        "terms_added_during_fault": deaf_term - start_term,
+        "writes_accepted": len(accepted),
+        "writes_committed": committed,
+        "logs_converged": len(logs) == 1,
+        "violations": len(c.violations),
+    }
+
+
 def churn(seed=7, n=5, ticks=3000, pre_vote=False,
           check_quorum=False):
     c = Cluster(n=n, seed=seed, drop_rate=0.02, pre_vote=pre_vote,
@@ -200,5 +238,6 @@ SCENARIOS = {
     "election": election,
     "partition": partition,
     "heal": heal,
+    "oneway": oneway,
     "churn": churn,
 }

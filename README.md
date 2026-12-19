@@ -103,9 +103,9 @@ runs are the roadmap's center of gravity below.
     machine safety / committed entries never overwritten, leader
     completeness
 - **Scenarios** (`raftlab/scenarios.py`): `election`, `partition`, `heal`,
-  `churn` (randomized crashes, restarts, partitions, 2% message loss and
+  `oneway` (a follower that can send but not receive), `churn` (randomized crashes, restarts, partitions, 2% message loss and
   client load for 3000 ticks)
-- **CLI**: `python3 -m raftlab --scenario election|partition|heal|churn --seed 7 [--prevote] [--checkquorum]`
+- **CLI**: `python3 -m raftlab --scenario election|partition|heal|oneway|churn --seed 7 [--prevote] [--checkquorum]`
 
 ## Requirements
 
@@ -255,6 +255,37 @@ node  role       term  log  commit  applied
   terms_with_leader              4
 ...
 safety invariants: OK
+```
+
+The oneway scenario fails every link *into* one follower, which can still
+send. It never hears a heartbeat, so it keeps starting elections; without
+PreVote each higher term it broadcasts deposes the working leader, while
+with PreVote its requests are refused and nothing is disrupted:
+
+```
+$ python3 -m raftlab --scenario oneway --seed 7 --timeline 0
+...
+-- checks --
+  deaf_node                      1
+  leader_before                  4
+  elections_during_fault         6
+  terms_added_during_fault       18
+  writes_accepted                66
+  writes_committed               65
+  logs_converged                 True
+  violations                     0
+
+$ python3 -m raftlab --scenario oneway --seed 7 --prevote --timeline 0
+...
+-- checks --
+  deaf_node                      1
+  leader_before                  4
+  elections_during_fault         0
+  terms_added_during_fault       0
+  writes_accepted                100
+  writes_committed               100
+  logs_converged                 True
+  violations                     0
 ```
 
 `--checkquorum` makes a stranded leader give up. In the partition scenario

@@ -3,7 +3,8 @@ import unittest
 from contextlib import redirect_stderr, redirect_stdout
 
 from raftlab import cli
-from raftlab.scenarios import ELECTION_BOUND, SCENARIOS, churn, election, heal, partition
+from raftlab.scenarios import (ELECTION_BOUND, SCENARIOS, churn, election, heal,
+                               oneway, partition)
 
 SEEDS = (1, 7, 13, 42)
 
@@ -78,6 +79,20 @@ class TestScenarios(unittest.TestCase):
             code = cli.main(["--scenario", "heal", "--seed", "7", "--timeline", "5"])
         self.assertEqual(code, 0)
         self.assertIn("safety invariants: OK", buf.getvalue())
+
+    def test_deaf_node_disrupts_only_without_pre_vote(self):
+        for seed in (1, 7, 13):
+            _, plain = oneway(seed=seed)
+            _, pv = oneway(seed=seed, pre_vote=True)
+            self.assertGreater(plain["elections_during_fault"], 0, seed)
+            self.assertGreater(plain["terms_added_during_fault"], 3)
+            self.assertEqual(pv["elections_during_fault"], 0, seed)
+            self.assertEqual(pv["terms_added_during_fault"], 0)
+            self.assertGreaterEqual(pv["writes_committed"],
+                                    plain["writes_committed"])
+            for r in (plain, pv):
+                self.assertTrue(r["logs_converged"])
+                self.assertEqual(r["violations"], 0)
 
     def test_scenarios_pass_with_pre_vote(self):
         for seed in (1, 7):
