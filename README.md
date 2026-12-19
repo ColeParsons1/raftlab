@@ -84,6 +84,11 @@ runs are the roadmap's center of gravity below.
     plus a leader no-op on election so older entries commit promptly
   - crash/restart that keeps only persistent state (term, vote, log);
     the state machine is rebuilt from the log as commits are relearned
+  - optional PreVote (`RaftNode(..., pre_vote=True)` /
+    `Cluster(pre_vote=True)`): a timed-out node first asks peers whether it
+    could win, without bumping its term; peers that heard from a leader
+    within the minimum election timeout refuse, so a node cut off from the
+    cluster keeps its term and does not depose the leader when it returns
 - **Cluster** (`raftlab/cluster.py`)
   - tick-driven runner, client `submit`, `partition` / `isolate` / `heal` /
     `crash` / `restart`

@@ -31,10 +31,11 @@ from .node import LEADER, RaftNode
 class Cluster:
     def __init__(self, n=5, seed=0, min_latency=1, max_latency=3,
                  drop_rate=0.0, election_timeout=(15, 30),
-                 heartbeat_interval=5):
+                 heartbeat_interval=5, pre_vote=False):
         if n < 1:
             raise ValueError("need at least one node")
         self.seed = seed
+        self.pre_vote = pre_vote
         master = random.Random(seed)
         self.ids = list(range(1, n + 1))
         self.network = Network(seed=master.randrange(2 ** 32),
@@ -46,7 +47,7 @@ class Cluster:
                 nid, self.ids, random.Random(master.randrange(2 ** 32)),
                 election_timeout=election_timeout,
                 heartbeat_interval=heartbeat_interval,
-                log_event=self._node_event)
+                log_event=self._node_event, pre_vote=pre_vote)
         self.now = 0
         self.timeline = []           # (tick, text)
         self.violations = []

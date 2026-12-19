@@ -15,13 +15,18 @@ election timeouts, RequestVote with the up-to-date-log check,
 AppendEntries log replication with consistency check and fast back-off,
 commit-index advancement restricted to current-term entries (Raft section
 5.4.2), a no-op entry on election so earlier-term entries commit promptly,
-and crash/restart that keeps only the persistent state (term, vote, log).
+crash/restart that keeps only the persistent state (term, vote, log), and
+optional PreVote (Raft thesis section 9.6): with ``pre_vote=True`` a node
+that times out first asks whether it *could* win before it bumps its term,
+so a node cut off from the cluster no longer inflates terms and disrupts
+the leader when it reconnects.
 
 Log indices are 1-based; ``log[0]`` is a sentinel entry with term 0.
 """
 
 FOLLOWER = "follower"
 CANDIDATE = "candidate"
+PRECANDIDATE = "precandidate"
 LEADER = "leader"
 
 NOOP = None  # command value of the leader's no-op entry
@@ -43,13 +48,15 @@ class Entry:
 
 class RaftNode:
     def __init__(self, node_id, peers, rng, election_timeout=(15, 30),
-                 heartbeat_interval=5, max_batch=16, log_event=None):
+                 heartbeat_interval=5, max_batch=16, log_event=None,
+                 pre_vote=False):
         self.id = node_id
         self.peers = sorted(p for p in peers if p != node_id)
         self.rng = rng
         self.election_timeout = election_timeout
         self.heartbeat_interval = heartbeat_interval
         self.max_batch = max_batch
+        self.pre_vote = pre_vote
         self._log_event = log_event or (lambda node, text: None)
 
         # persistent state
@@ -66,6 +73,7 @@ class RaftNode:
         self.last_applied = 0
         self.applied = []          # state machine: applied commands, in order
         self.votes = set()
+        self.pre_votes = set()
         self.next_index = {}
         self.match_index = {}
         self._elapsed = 0
@@ -105,6 +113,7 @@ class RaftNode:
         self.role = FOLLOWER
         self.leader_id = leader
         self.votes = set()
+        self.pre_votes = set()
         if was == LEADER:
             self._event("steps down (term %d)" % self.current_term)
 
@@ -123,12 +132,18 @@ class RaftNode:
             return []
         self._elapsed += 1
         if self._elapsed >= self._timeout:
+            if self.pre_vote:
+                return self._start_pre_vote()
             return self._start_election()
         return []
 
     def receive(self, msg):
         term = msg["term"]
-        if term > self.current_term:
+        # PreVote traffic carries a *proposed* term; seeing it must not make
+        # anyone adopt that term (that is the whole point of PreVote).
+        proposed = msg["type"] == "pre_vote" or (
+            msg["type"] == "pre_vote_reply" and msg["granted"])
+        if term > self.current_term and not proposed:
             self._become_follower(term)
         handler = getattr(self, "_on_" + msg["type"])
         return handler(msg)
@@ -159,6 +174,45 @@ class RaftNode:
             return self._become_leader()
         return [self._msg(p, "request_vote", last_log_index=self.last_index,
                           last_log_term=self.last_term) for p in self.peers]
+
+    def _start_pre_vote(self):
+        self.role = PRECANDIDATE
+        self.leader_id = None
+        self.pre_votes = {self.id}
+        self._reset_election_timer()
+        if len(self.pre_votes) >= self.quorum():
+            return self._start_election()
+        out = []
+        for p in self.peers:
+            m = self._msg(p, "pre_vote", last_log_index=self.last_index,
+                          last_log_term=self.last_term)
+            m["term"] = self.current_term + 1
+            out.append(m)
+        return out
+
+    def _on_pre_vote(self, msg):
+        # Grant only if the candidate's log is up to date and we have not
+        # heard from a live leader within the minimum election timeout.
+        heard_leader = self.role == LEADER or (
+            self.leader_id is not None
+            and self._elapsed < self.election_timeout[0])
+        up_to_date = (msg["last_log_term"], msg["last_log_index"]) >= \
+            (self.last_term, self.last_index)
+        granted = msg["term"] > self.current_term and up_to_date and \
+            not heard_leader
+        reply = self._msg(msg["src"], "pre_vote_reply", granted=granted)
+        if granted:
+            reply["term"] = msg["term"]
+        return [reply]
+
+    def _on_pre_vote_reply(self, msg):
+        if self.role != PRECANDIDATE or not msg["granted"] or \
+                msg["term"] != self.current_term + 1:
+            return []
+        self.pre_votes.add(msg["src"])
+        if len(self.pre_votes) >= self.quorum():
+            return self._start_election()
+        return []
 
     def _on_request_vote(self, msg):
         granted = False
