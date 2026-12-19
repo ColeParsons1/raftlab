@@ -33,7 +33,7 @@ class Cluster:
     def __init__(self, n=5, seed=0, min_latency=1, max_latency=3,
                  drop_rate=0.0, election_timeout=(15, 30),
                  heartbeat_interval=5, pre_vote=False,
-                 check_quorum=False):
+                 check_quorum=False, node_class=RaftNode):
         if n < 1:
             raise ValueError("need at least one node")
         self.seed = seed
@@ -46,7 +46,7 @@ class Cluster:
                                max_latency=max_latency, drop_rate=drop_rate)
         self.nodes = {}
         for nid in self.ids:
-            self.nodes[nid] = RaftNode(
+            self.nodes[nid] = node_class(
                 nid, self.ids, random.Random(master.randrange(2 ** 32)),
                 election_timeout=election_timeout,
                 heartbeat_interval=heartbeat_interval,

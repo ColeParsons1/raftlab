@@ -313,6 +313,30 @@ down and still needs a majority), `--seed S`, `--timeline K` (print the
 first K events; `-1` for all, `0` for none). The exit status is non-zero
 if any safety invariant was violated.
 
+## Fuzzing fault schedules
+
+`raftlab.fuzz` draws random fault schedules (crashes, restarts,
+partitions, heals, one-way link failures, clock skew), replays each
+against a fresh cluster under steady client load with every invariant
+checked on every tick, then heals everything and lets it settle. Any
+sub-list of a schedule is itself a valid schedule (events that make no
+sense on replay are skipped), and a failing run replays exactly from its
+seed and schedule.
+
+```
+$ python3 -m raftlab.fuzz --runs 50 --seed 1
+fuzzed 50 schedules (5 nodes, 600 ticks, 30 fault events each): 0 failing
+
+$ python3 -m raftlab.fuzz --runs 50 --seed 1 --prevote --checkquorum --drop-rate 0.02
+fuzzed 50 schedules (5 nodes, 600 ticks, 30 fault events each): 0 failing
+```
+
+The tests prove it bites: a node subclass that grants votes without the
+up-to-date-log check fails on 4 of the first 10 schedules (e.g. `leader 1
+of term 5 lacks committed index 5`). Options: `--runs`, `--seed`,
+`--nodes`, `--ticks`, `--events`, `--drop-rate`, `--prevote`,
+`--checkquorum`; the exit status is 1 if any schedule failed.
+
 ## Library use
 
 ```python
