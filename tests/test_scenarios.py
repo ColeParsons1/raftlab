@@ -1,4 +1,5 @@
 import io
+import json
 import unittest
 from contextlib import redirect_stderr, redirect_stdout
 
@@ -121,6 +122,22 @@ class TestScenarios(unittest.TestCase):
                              "--timeline", "0"])
         self.assertEqual(code, 0)
         self.assertIn("  ticks                          400\n", buf.getvalue())
+
+    def test_cli_json_output(self):
+        buf = io.StringIO()
+        with redirect_stdout(buf):
+            code = cli.main(["--scenario", "election", "--seed", "7",
+                             "--json", "--timeline", "3"])
+        self.assertEqual(code, 0)
+        data = json.loads(buf.getvalue())
+        self.assertTrue(data["safe"])
+        self.assertEqual(data["scenario"], "election")
+        self.assertEqual(len(data["final_state"]), 5)
+        self.assertEqual(len(data["timeline"]), 3)
+        self.assertEqual(data["report"]["violations"], 0)
+        self.assertIn("down", [n["role"] for n in data["final_state"]])
+        _, report = election(seed=7)
+        self.assertEqual(data["report"], json.loads(json.dumps(report)))
 
     def test_cli_rejects_bad_arguments(self):
         for argv in (["--nodes", "2"], ["--nodes", "0"], ["--nodes", "99"],

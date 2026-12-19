@@ -363,8 +363,39 @@ Options: `--nodes N` (default 5, allowed 3–25: every scenario takes a node
 down and still needs a majority), `--seed S`, `--ticks T` (length of the
 fault phase for `churn`, default 3000, and `oneway`, default 400),
 `--timeline K` (print the
-first K events; `-1` for all, `0` for none). The exit status is non-zero
+first K events; `-1` for all, `0` for none). `--json` prints one JSON object instead of
+text (`--timeline` still limits the events). The exit status is non-zero
 if any safety invariant was violated.
+
+```
+$ python3 -m raftlab --scenario election --seed 7 --json --timeline 2
+{
+  "scenario": "election",
+  "seed": 7,
+  "nodes": 5,
+  "pre_vote": false,
+  "check_quorum": false,
+  "ticks": 88,
+  "report": {
+    "first_leader": 4,
+    "ticks_to_first_leader": 25,
+...
+  "messages": {
+    "sent": 90,
+    "delivered": 77,
+    "dropped": 10,
+    "partitioned": 0
+  },
+  "violations": [],
+  "timeline": [
+    {
+      "tick": 0,
+      "text": "** cluster of 5 nodes boots; everyone is a follower"
+    },
+...
+  "safe": true
+}
+```
 
 ## Fuzzing fault schedules
 

@@ -1,6 +1,7 @@
 """``python3 -m raftlab --scenario election|partition|heal|oneway|transfer|churn --seed 7``"""
 
 import argparse
+import json
 import sys
 
 from .scenarios import MAX_NODES, MIN_NODES, SCENARIOS
@@ -21,6 +22,9 @@ def main(argv=None):
                    help="leaders step down without a majority (CheckQuorum)")
     p.add_argument("--ticks", type=int,
                    help="length of the fault phase (churn: 3000, oneway: 400)")
+    p.add_argument("--json", action="store_true",
+                   help="print one JSON object (report, nodes, messages, "
+                        "timeline) instead of text")
     p.add_argument("--timeline", type=int, default=60,
                    help="max timeline lines to print (0 = none, -1 = all)")
     args = p.parse_args(argv)
@@ -43,6 +47,31 @@ def main(argv=None):
                                                pre_vote=args.prevote,
                                                check_quorum=args.checkquorum,
                                                **extra)
+    ok = report.get("violations", 0) == 0
+    if args.json:
+        rows = cluster.timeline
+        if args.timeline >= 0:
+            rows = rows[:args.timeline]
+        print(json.dumps({
+            "scenario": args.scenario, "seed": args.seed, "nodes": args.nodes,
+            "pre_vote": args.prevote, "check_quorum": args.checkquorum,
+            "ticks": cluster.now, "report": report,
+            "final_state": [{
+                "id": nid,
+                "role": "down" if nid not in cluster.live()
+                        else cluster.nodes[nid].role,
+                "term": cluster.nodes[nid].current_term,
+                "log": cluster.nodes[nid].last_index,
+                "commit": cluster.nodes[nid].commit_index,
+                "applied": len(cluster.nodes[nid].applied)}
+                for nid in cluster.ids],
+            "messages": cluster.network.stats,
+            "violations": [{"tick": t, "text": v}
+                           for t, v in cluster.violations],
+            "timeline": [{"tick": t, "text": text} for t, text in rows],
+            "safe": ok,
+        }, indent=2))
+        return 0 if ok else 1
     print("== raftlab scenario %r, seed %d, %d nodes%s, %d ticks =="
           % (args.scenario, args.seed, args.nodes,
              "".join(", " + f for f, on in (("prevote", args.prevote),
@@ -61,7 +90,6 @@ def main(argv=None):
     print("\n-- checks --")
     for key, value in report.items():
         print("  %-30s %s" % (key, value))
-    ok = report.get("violations", 0) == 0
     print("\nsafety invariants: %s" % ("OK" if ok else "VIOLATED"))
     return 0 if ok else 1
 
