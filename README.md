@@ -32,6 +32,8 @@ of every scenario:
   different on any node, any tick later (committed entries never change).
 - **Leader completeness**: every new leader's log already holds every
   entry the cluster has committed.
+- **Commit monotonicity**: a node's commit index never moves backwards
+  except when it restarts.
 
 Any violation is recorded in the timeline with the tick it happened, so a
 failure is replayable: the whole cluster is a pure function of its seed,
@@ -43,13 +45,14 @@ violations to prove the checker actually detects them.
 (macOS, Python 3.9):
 
 ```
-$ python3 -m unittest discover
-Ran 30 tests in 10.5s   OK
+$ python3 -m unittest discover -s tests
+Ran 72 tests in 6.8s   OK
 ```
 
-That suite drives 30 seeded cluster runs — the `election`, `partition`,
-`heal` and `churn` scenarios across seeds 1, 7, 13 and 42, plus a
-10-seed election-bound sweep — with the churn scenarios alone covering
+That suite drives well over a hundred seeded cluster runs — every
+scenario across several seeds, with and without PreVote and CheckQuorum,
+on 3- to 9-node clusters, a 10-seed election-bound sweep, and a batch of
+random fault schedules from the fuzzer — with the churn scenarios alone covering
 1,500–2,000 ticks per seed of randomized crashes, partitions and 2%
 message loss, all with zero violations. The stock 5-node CLI churn run
 covers 3,000 ticks, 6,093 messages, 253 writes committed through 9
@@ -462,7 +465,7 @@ print(c.format_timeline())
 ```
 $ python3 -m unittest discover -s tests -v
 ...
-Ran 30 tests in 10.5s
+Ran 72 tests in 6.787s
 
 OK
 ```
@@ -476,8 +479,16 @@ elected within 150 ticks for 10 seeds; majority-committed writes survive a
 minority partition while minority writes never commit; a lagging node
 catches up to the identical log after healing; churn runs never overwrite
 committed entries and converge; at most one leader per term; the
-invariant checker actually catches planted violations; and whole-scenario
-determinism.
+invariant checker actually catches planted violations (two leaders,
+overwritten entries, commit-index regression); and whole-scenario
+determinism. Later additions cover: delayed shorter AppendEntries never
+lowering a follower's commit index; the partition scenario on 3–7 nodes;
+PreVote (no term inflation by isolated or deaf nodes, failover still
+works); CheckQuorum (stranded leaders step down, healthy ones never do);
+one-way link failures and clock skew; leadership transfer to up-to-date,
+lagging and unreachable targets; the fuzzer finding, replaying and
+shrinking a planted vote bug; 7- and 9-node scenario suites; and CLI
+validation, `--ticks` and `--json`.
 
 ## Roadmap
 
