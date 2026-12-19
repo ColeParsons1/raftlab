@@ -5,6 +5,9 @@ import sys
 
 from .scenarios import MAX_NODES, MIN_NODES, SCENARIOS
 
+# scenarios whose length is adjustable, and the keyword that sets it
+TICKS_ARG = {"churn": "ticks", "oneway": "fault_ticks"}
+
 
 def main(argv=None):
     p = argparse.ArgumentParser(prog="python3 -m raftlab",
@@ -16,6 +19,8 @@ def main(argv=None):
                    help="enable PreVote on every node")
     p.add_argument("--checkquorum", action="store_true",
                    help="leaders step down without a majority (CheckQuorum)")
+    p.add_argument("--ticks", type=int,
+                   help="length of the fault phase (churn: 3000, oneway: 400)")
     p.add_argument("--timeline", type=int, default=60,
                    help="max timeline lines to print (0 = none, -1 = all)")
     args = p.parse_args(argv)
@@ -25,10 +30,19 @@ def main(argv=None):
                 % (MIN_NODES, MAX_NODES, args.nodes))
     if args.timeline < -1:
         p.error("--timeline must be -1 (all), 0 (none) or a positive count")
+    extra = {}
+    if args.ticks is not None:
+        if args.scenario not in TICKS_ARG:
+            p.error("--ticks only applies to %s"
+                    % " and ".join(sorted(TICKS_ARG)))
+        if not 1 <= args.ticks <= 100000:
+            p.error("--ticks must be between 1 and 100000")
+        extra[TICKS_ARG[args.scenario]] = args.ticks
 
     cluster, report = SCENARIOS[args.scenario](seed=args.seed, n=args.nodes,
                                                pre_vote=args.prevote,
-                                               check_quorum=args.checkquorum)
+                                               check_quorum=args.checkquorum,
+                                               **extra)
     print("== raftlab scenario %r, seed %d, %d nodes%s, %d ticks =="
           % (args.scenario, args.seed, args.nodes,
              "".join(", " + f for f, on in (("prevote", args.prevote),

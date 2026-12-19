@@ -309,7 +309,9 @@ safety invariants: OK
 ```
 
 Options: `--nodes N` (default 5, allowed 3–25: every scenario takes a node
-down and still needs a majority), `--seed S`, `--timeline K` (print the
+down and still needs a majority), `--seed S`, `--ticks T` (length of the
+fault phase for `churn`, default 3000, and `oneway`, default 400),
+`--timeline K` (print the
 first K events; `-1` for all, `0` for none). The exit status is non-zero
 if any safety invariant was violated.
 

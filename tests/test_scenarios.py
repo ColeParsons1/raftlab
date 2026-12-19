@@ -114,14 +114,23 @@ class TestScenarios(unittest.TestCase):
         self.assertEqual(code, 0)
         self.assertIn("5 nodes, prevote,", buf.getvalue())
 
+    def test_cli_ticks_sets_scenario_length(self):
+        buf = io.StringIO()
+        with redirect_stdout(buf):
+            code = cli.main(["--scenario", "churn", "--ticks", "400",
+                             "--timeline", "0"])
+        self.assertEqual(code, 0)
+        self.assertIn("  ticks                          400\n", buf.getvalue())
+
     def test_cli_rejects_bad_arguments(self):
         for argv in (["--nodes", "2"], ["--nodes", "0"], ["--nodes", "99"],
-                     ["--timeline", "-5"]):
+                     ["--timeline", "-5"], ["--ticks", "50"],
+                     ["--scenario", "churn", "--ticks", "0"]):
             err = io.StringIO()
             with redirect_stderr(err), self.assertRaises(SystemExit) as cm:
                 cli.main(argv)
             self.assertEqual(cm.exception.code, 2, argv)
-            self.assertIn("must be", err.getvalue())
+            self.assertRegex(err.getvalue(), "must be|only applies")
 
 
 if __name__ == "__main__":
