@@ -15,7 +15,10 @@ Faults:
                          are dropped (checked at send *and* delivery time,
                          so in-flight messages die when a partition forms)
 * ``isolate``         -- convenience partition: one node alone
-* ``heal``            -- remove all partitions
+* ``block``           -- one-way link failure: ``block(a, b)`` drops a->b
+                         traffic while b->a still flows (asymmetric
+                         partition); ``unblock`` restores it
+* ``heal``            -- remove all partitions and blocked links
 * down nodes          -- the cluster tells the bus which nodes are crashed;
                          messages to them are discarded on delivery
 """
@@ -37,6 +40,7 @@ class Network:
         self._queue = []
         self._seq = 0
         self._group_of = {}
+        self._blocked = set()      # (src, dst) one-way links that drop
         self.down = set()
         self.stats = {"sent": 0, "delivered": 0, "dropped": 0,
                       "partitioned": 0}
@@ -61,12 +65,25 @@ class Network:
         others = [n for n in all_nodes if n != node]
         self.partition([node], others)
 
+    def block(self, src, dst):
+        """Drop every message from ``src`` to ``dst`` (one direction only)."""
+        if src == dst:
+            raise ValueError("cannot block a node's link to itself")
+        self._blocked.add((src, dst))
+
+    def unblock(self, src, dst):
+        self._blocked.discard((src, dst))
+
+    def blocked_links(self):
+        return sorted(self._blocked)
+
     def heal(self):
         self._group_of = {}
+        self._blocked = set()
 
     @property
     def partitioned(self):
-        return bool(self._group_of)
+        return bool(self._group_of) or bool(self._blocked)
 
     def groups(self):
         """Current partition as a list of sorted node lists (empty if healed)."""
@@ -76,6 +93,9 @@ class Network:
         return [sorted(v) for _, v in sorted(out.items())]
 
     def connected(self, a, b):
+        """True if a message from ``a`` can currently reach ``b``."""
+        if (a, b) in self._blocked:
+            return False
         return self._group_of.get(a, -1) == self._group_of.get(b, -1)
 
     # ------------------------------------------------------------------

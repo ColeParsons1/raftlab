@@ -60,6 +60,25 @@ class TestNetwork(unittest.TestCase):
         net.send(0, msg(1, 2))
         self.assertEqual(net.deliver_due(10), [])
 
+    def test_one_way_block(self):
+        net = Network(seed=0, min_latency=2, max_latency=2)
+        net.send(0, msg(1, 2, 0))            # in flight when the link fails
+        net.block(1, 2)
+        self.assertFalse(net.connected(1, 2))
+        self.assertTrue(net.connected(2, 1))
+        self.assertTrue(net.partitioned)
+        self.assertFalse(net.send(0, msg(1, 2, 1)))
+        self.assertTrue(net.send(0, msg(2, 1, 2)))
+        self.assertEqual([m["n"] for m in net.deliver_due(2)], [2])
+        self.assertEqual(net.blocked_links(), [(1, 2)])
+        net.unblock(1, 2)
+        self.assertTrue(net.send(2, msg(1, 2, 3)))
+        net.block(3, 4)
+        net.heal()
+        self.assertEqual(net.blocked_links(), [])
+        self.assertFalse(net.partitioned)
+        self.assertRaises(ValueError, net.block, 1, 1)
+
     def test_rejects_bad_config(self):
         self.assertRaises(ValueError, Network, min_latency=0)
         self.assertRaises(ValueError, Network, drop_rate=1.0)

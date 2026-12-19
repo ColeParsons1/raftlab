@@ -69,6 +69,8 @@ runs are the roadmap's center of gravity below.
     in `[min_latency, max_latency]` ticks
   - random drops (`drop_rate`), partitions into arbitrary groups (applied at
     send time *and* to messages already in flight), `isolate`, `heal`
+  - one-way link failures (`block(src, dst)` / `unblock`) for asymmetric
+    partitions where a node can hear but not be heard
   - crashed nodes silently lose their inbound mail
   - counters for sent / delivered / dropped / partition-blocked messages
 - **Raft node** (`raftlab/node.py`) — a pure state machine: `tick()` and

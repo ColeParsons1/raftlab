@@ -181,6 +181,15 @@ class Cluster:
         self.network.isolate(nid, self.ids)
         self.note("isolate node %d" % nid)
 
+    def block(self, src, dst):
+        """One-way link failure: ``src`` can no longer reach ``dst``."""
+        self.network.block(src, dst)
+        self.note("link %d -> %d fails (one way)" % (src, dst))
+
+    def unblock(self, src, dst):
+        self.network.unblock(src, dst)
+        self.note("link %d -> %d restored" % (src, dst))
+
     def heal(self):
         self.network.heal()
         self.note("network healed")

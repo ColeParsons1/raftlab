@@ -88,6 +88,26 @@ class TestCluster(unittest.TestCase):
         c.run(30)
         self.assertEqual(c.violations, [])
 
+    def test_leader_that_cannot_send_is_replaced(self):
+        # the leader still hears everyone but its outbound links fail:
+        # followers time out and elect someone else, safely
+        c = Cluster(n=5, seed=6)
+        c.run_until(lambda cl: cl.stable_leader() is not None, 150)
+        lead = c.leader()
+        for x in c.ids:
+            if x != lead:
+                c.block(lead, x)
+        c.run(150)
+        new = c.stable_leader()
+        self.assertIsNotNone(new)
+        self.assertNotEqual(new, lead)
+        _, idx, term = c.submit("after")
+        c.run(40)
+        self.assertTrue(c.is_committed(idx, term))
+        self.assertIn("link %d -> %d fails (one way)" % (lead, c.ids[0] if c.ids[0] != lead else c.ids[1]),
+                      c.format_timeline())
+        self.assertEqual(c.violations, [])
+
     def test_timeline_is_readable(self):
         c = Cluster(n=3, seed=3)
         c.run(80)
