@@ -79,6 +79,26 @@ class TestScenarios(unittest.TestCase):
         self.assertEqual(code, 0)
         self.assertIn("safety invariants: OK", buf.getvalue())
 
+    def test_scenarios_pass_with_pre_vote(self):
+        for seed in (1, 7):
+            for name in ("election", "partition", "heal"):
+                c, r = SCENARIOS[name](seed=seed, pre_vote=True)
+                self.assertTrue(c.pre_vote)
+                self.assertEqual(r["violations"], 0, (name, seed))
+            c, r = churn(seed=seed, ticks=1500, pre_vote=True)
+            self.assertEqual(r["violations"], 0)
+            self.assertTrue(r["logs_converged"])
+            # with PreVote, cut-off nodes stop inflating terms
+            self.assertLess(max(n.current_term for n in c.nodes.values()), 15)
+
+    def test_cli_prevote_flag(self):
+        buf = io.StringIO()
+        with redirect_stdout(buf):
+            code = cli.main(["--scenario", "election", "--prevote",
+                             "--timeline", "0"])
+        self.assertEqual(code, 0)
+        self.assertIn("5 nodes, prevote,", buf.getvalue())
+
     def test_cli_rejects_bad_arguments(self):
         for argv in (["--nodes", "2"], ["--nodes", "0"], ["--nodes", "99"],
                      ["--timeline", "-5"]):

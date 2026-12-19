@@ -100,7 +100,7 @@ runs are the roadmap's center of gravity below.
 - **Scenarios** (`raftlab/scenarios.py`): `election`, `partition`, `heal`,
   `churn` (randomized crashes, restarts, partitions, 2% message loss and
   client load for 3000 ticks)
-- **CLI**: `python3 -m raftlab --scenario election|partition|heal|churn --seed 7`
+- **CLI**: `python3 -m raftlab --scenario election|partition|heal|churn --seed 7 [--prevote]`
 
 ## Requirements
 
@@ -228,6 +228,27 @@ messages: 6093 sent, 5275 delivered, 330 dropped, 486 blocked by partitions
   logs_converged                 True
   violations                     0
 
+safety invariants: OK
+```
+
+With `--prevote` every node runs PreVote. On the same seed the churn run
+needs 4 leader terms instead of 11 and every node ends on term 5 instead
+of 71, because nodes stranded by partitions no longer bump their terms:
+
+```
+$ python3 -m raftlab --scenario churn --seed 7 --prevote --timeline 0
+== raftlab scenario 'churn', seed 7, 5 nodes, prevote, 3201 ticks ==
+
+-- final state --
+node  role       term  log  commit  applied
+   1  follower      5  275     275      271
+   2  follower      5  275     275      271
+   3  leader        5  275     275      271
+   4  follower      5  275     275      271
+   5  follower      5  275     275      271
+...
+  terms_with_leader              4
+...
 safety invariants: OK
 ```
 
