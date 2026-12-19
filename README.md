@@ -430,9 +430,9 @@ faults and bigger clusters, not by new features:
 - **smarter fuzzing**: the random fuzzer and shrinker exist
   (`raftlab.fuzz`); next is coverage-guided schedule search that can
   reach rare interleavings such as Raft's Figure 8
-- **scale-up scenarios**: 7- and 9-node scenario suites at multiple
-  seeds and 10,000+-tick churn runs in CI, with per-run tick and message
-  budgets tracked over time
+- **scale budgets**: 7- and 9-node suites now run in the tests
+  (`tests/test_scale.py`); next is tracking per-run tick and message
+  budgets over time so regressions in election speed show up
 - log compaction with snapshots and InstallSnapshot, and cluster
   membership changes via joint consensus — both new code paths the
   invariant checker must cover before they land
