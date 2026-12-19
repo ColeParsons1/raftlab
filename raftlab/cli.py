@@ -20,6 +20,8 @@ def main(argv=None):
                    help="enable PreVote on every node")
     p.add_argument("--checkquorum", action="store_true",
                    help="leaders step down without a majority (CheckQuorum)")
+    p.add_argument("--drop-rate", type=float,
+                   help="random message loss in [0, 1) (default 0; churn 0.02)")
     p.add_argument("--ticks", type=int,
                    help="length of the fault phase (churn: 3000, oneway: 400)")
     p.add_argument("--json", action="store_true",
@@ -35,6 +37,10 @@ def main(argv=None):
     if args.timeline < -1:
         p.error("--timeline must be -1 (all), 0 (none) or a positive count")
     extra = {}
+    if args.drop_rate is not None:
+        if not 0.0 <= args.drop_rate < 1.0:
+            p.error("--drop-rate must be in [0, 1)")
+        extra["drop_rate"] = args.drop_rate
     if args.ticks is not None:
         if args.scenario not in TICKS_ARG:
             p.error("--ticks only applies to %s"

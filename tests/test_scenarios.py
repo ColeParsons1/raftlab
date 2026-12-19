@@ -123,6 +123,26 @@ class TestScenarios(unittest.TestCase):
         self.assertEqual(code, 0)
         self.assertIn("  ticks                          400\n", buf.getvalue())
 
+    def test_scenarios_survive_message_loss(self):
+        for seed in (1, 13):
+            for name in ("election", "partition", "heal", "oneway", "transfer"):
+                c, r = SCENARIOS[name](seed=seed, drop_rate=0.05)
+                self.assertEqual(c.network.drop_rate, 0.05)
+                self.assertGreater(c.network.stats["dropped"], 0)
+                self.assertEqual(r["violations"], 0, (name, seed))
+            c, _ = churn(seed=seed, ticks=300, drop_rate=0.0)
+            self.assertEqual(c.network.drop_rate, 0.0)
+            c, _ = churn(seed=seed, ticks=300)
+            self.assertEqual(c.network.drop_rate, 0.02)
+
+    def test_cli_drop_rate(self):
+        buf = io.StringIO()
+        with redirect_stdout(buf):
+            code = cli.main(["--scenario", "heal", "--drop-rate", "0.05",
+                             "--json"])
+        self.assertEqual(code, 0)
+        self.assertTrue(json.loads(buf.getvalue())["report"]["caught_up"])
+
     def test_cli_json_output(self):
         buf = io.StringIO()
         with redirect_stdout(buf):
@@ -142,7 +162,8 @@ class TestScenarios(unittest.TestCase):
     def test_cli_rejects_bad_arguments(self):
         for argv in (["--nodes", "2"], ["--nodes", "0"], ["--nodes", "99"],
                      ["--timeline", "-5"], ["--ticks", "50"],
-                     ["--scenario", "churn", "--ticks", "0"]):
+                     ["--scenario", "churn", "--ticks", "0"],
+                     ["--drop-rate", "1.0"], ["--drop-rate", "-0.1"]):
             err = io.StringIO()
             with redirect_stderr(err), self.assertRaises(SystemExit) as cm:
                 cli.main(argv)

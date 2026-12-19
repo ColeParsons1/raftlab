@@ -46,9 +46,9 @@ def _commit_writes(cluster, count, prefix, spacing=3):
     return accepted
 
 
-def election(seed=7, n=5, pre_vote=False,
+def election(seed=7, n=5, drop_rate=None, pre_vote=False,
           check_quorum=False):
-    c = Cluster(n=n, seed=seed, pre_vote=pre_vote,
+    c = Cluster(n=n, seed=seed, pre_vote=pre_vote, drop_rate=drop_rate or 0.0,
                 check_quorum=check_quorum)
     c.note("cluster of %d nodes boots; everyone is a follower" % n)
     first_ticks, first = _wait_leader(c)
@@ -66,9 +66,9 @@ def election(seed=7, n=5, pre_vote=False,
     }
 
 
-def partition(seed=7, n=5, pre_vote=False,
+def partition(seed=7, n=5, drop_rate=None, pre_vote=False,
           check_quorum=False):
-    c = Cluster(n=n, seed=seed, pre_vote=pre_vote,
+    c = Cluster(n=n, seed=seed, pre_vote=pre_vote, drop_rate=drop_rate or 0.0,
                 check_quorum=check_quorum)
     _, old = _wait_leader(c)
     before = _commit_writes(c, 3, "pre-")
@@ -108,9 +108,9 @@ def partition(seed=7, n=5, pre_vote=False,
     }
 
 
-def heal(seed=7, n=5, pre_vote=False,
+def heal(seed=7, n=5, drop_rate=None, pre_vote=False,
           check_quorum=False):
-    c = Cluster(n=n, seed=seed, pre_vote=pre_vote,
+    c = Cluster(n=n, seed=seed, pre_vote=pre_vote, drop_rate=drop_rate or 0.0,
                 check_quorum=check_quorum)
     _, lead = _wait_leader(c)
     _commit_writes(c, 2, "a")
@@ -146,8 +146,10 @@ def heal(seed=7, n=5, pre_vote=False,
     }
 
 
-def oneway(seed=7, n=5, pre_vote=False, check_quorum=False, fault_ticks=400):
-    c = Cluster(n=n, seed=seed, pre_vote=pre_vote, check_quorum=check_quorum)
+def oneway(seed=7, n=5, drop_rate=None, pre_vote=False, check_quorum=False,
+           fault_ticks=400):
+    c = Cluster(n=n, seed=seed, pre_vote=pre_vote, check_quorum=check_quorum,
+                drop_rate=drop_rate or 0.0)
     _, lead = _wait_leader(c)
     deaf = [x for x in c.ids if x != lead][0]
     for x in c.ids:
@@ -180,8 +182,10 @@ def oneway(seed=7, n=5, pre_vote=False, check_quorum=False, fault_ticks=400):
     }
 
 
-def transfer(seed=7, n=5, pre_vote=False, check_quorum=False):
-    c = Cluster(n=n, seed=seed, pre_vote=pre_vote, check_quorum=check_quorum)
+def transfer(seed=7, n=5, drop_rate=None, pre_vote=False,
+             check_quorum=False):
+    c = Cluster(n=n, seed=seed, pre_vote=pre_vote, check_quorum=check_quorum,
+                drop_rate=drop_rate or 0.0)
     _, old = _wait_leader(c)
     before = _commit_writes(c, 5, "pre-")
     target = max(x for x in c.ids if x != old)
@@ -202,9 +206,10 @@ def transfer(seed=7, n=5, pre_vote=False, check_quorum=False):
     }
 
 
-def churn(seed=7, n=5, ticks=3000, pre_vote=False,
+def churn(seed=7, n=5, drop_rate=None, ticks=3000, pre_vote=False,
           check_quorum=False):
-    c = Cluster(n=n, seed=seed, drop_rate=0.02, pre_vote=pre_vote,
+    c = Cluster(n=n, seed=seed, pre_vote=pre_vote,
+                drop_rate=0.02 if drop_rate is None else drop_rate,
                 check_quorum=check_quorum)
     rng = random.Random(seed * 7919 + 1)
     accepted = []
@@ -252,6 +257,9 @@ def churn(seed=7, n=5, ticks=3000, pre_vote=False,
     }
 
 
+# ``drop_rate`` (None = the scenario's default: 0 except churn's 2%) adds
+# random message loss on top of each scenario's own faults.
+#
 # Every scenario crashes or cuts off at least one node and still needs a
 # working majority, which takes three nodes.  The upper bound keeps a run
 # inside the CLI's time budget.

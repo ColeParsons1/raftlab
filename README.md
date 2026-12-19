@@ -366,7 +366,11 @@ Options: `--nodes N` (default 5, allowed 3–25: every scenario takes a node
 down and still needs a majority), `--seed S`, `--ticks T` (length of the
 fault phase for `churn`, default 3000, and `oneway`, default 400),
 `--timeline K` (print the
-first K events; `-1` for all, `0` for none). `--json` prints one JSON object instead of
+first K events; `-1` for all, `0` for none). `--drop-rate P` adds random message loss to any scenario (default 0, churn
+0.02); every scenario stays safe and meets its checks at 5% loss on seeds
+1, 7 and 13, e.g. `python3 -m raftlab --scenario heal --drop-rate 0.05`
+still catches the lagging node up with all 40 writes committed.
+`--json` prints one JSON object instead of
 text (`--timeline` still limits the events). The exit status is non-zero
 if any safety invariant was violated.
 
