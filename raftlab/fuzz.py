@@ -12,9 +12,11 @@ against a fresh cluster under steady client load (a write to the leader
 every few ticks) with every invariant checked each tick, and ``fuzz``
 runs many seeds and returns the failing ones.  Events that make no sense
 when replayed (restarting a live node, crashing a dead one) are skipped,
-so any sub-list of a schedule is itself a valid schedule.
+so any sub-list of a schedule is itself a valid schedule.  That is what
+lets ``shrink`` cut a failing schedule down to a minimal reproducer.
 
 ``python3 -m raftlab.fuzz --runs 50 --seed 1``
+``python3 -m raftlab.fuzz --runs 10 --bug careless-vote --shrink``
 """
 
 import argparse
@@ -23,6 +25,22 @@ import sys
 
 from .cluster import Cluster
 from .node import RaftNode
+
+class CarelessVoter(RaftNode):
+    """Planted bug: grants votes without the up-to-date-log check."""
+
+    def _on_request_vote(self, msg):
+        granted = (msg["term"] == self.current_term
+                   and self.voted_for in (None, msg["src"]))
+        if granted:
+            self.voted_for = msg["src"]
+            self._reset_election_timer()
+        return [self._msg(msg["src"], "vote_reply", granted=granted)]
+
+
+PLANTED_BUGS = {
+    "careless-vote": CarelessVoter,
+}
 
 KINDS = ("crash", "restart", "partition", "heal", "block", "clock")
 
@@ -74,13 +92,15 @@ def _apply(c, event):
 
 def run_schedule(schedule, n=5, seed=0, ticks=600, settle=300,
                  write_every=3, drop_rate=0.0, pre_vote=False,
-                 check_quorum=False, node_class=RaftNode):
+                 check_quorum=False, node_class=RaftNode,
+                 stop_on_violation=False):
     """Replay ``schedule``; returns the cluster (see ``cluster.violations``).
 
     After ``ticks`` every node is restarted, the network healed and clocks
     reset, then the cluster runs ``settle`` more ticks.  A node's own
     defensive assertion (asked to overwrite a committed entry) is recorded
-    as a violation and ends the run.
+    as a violation and ends the run; ``stop_on_violation`` also ends it at
+    the first checker violation (used while shrinking).
     """
     c = Cluster(n=n, seed=seed, drop_rate=drop_rate, pre_vote=pre_vote,
                 check_quorum=check_quorum, node_class=node_class)
@@ -94,6 +114,8 @@ def run_schedule(schedule, n=5, seed=0, ticks=600, settle=300,
             if t % write_every == 0:
                 c.submit()
             c.step()
+            if stop_on_violation and c.violations:
+                return c
         for nid in c.ids:
             if nid not in c.live():
                 c.restart(nid)
@@ -103,6 +125,32 @@ def run_schedule(schedule, n=5, seed=0, ticks=600, settle=300,
     except AssertionError as exc:
         c._violation("node assertion: %s" % exc)
     return c
+
+
+def shrink(schedule, fails):
+    """Return a 1-minimal sub-list of ``schedule`` for which ``fails`` holds.
+
+    Delta debugging: try dropping halves, then quarters, and so on down to
+    single events, keeping any reduction that still fails.  The result
+    fails, and removing any single event from it makes it pass.
+    """
+    current = list(schedule)
+    chunk = max(1, len(current) // 2)
+    while current:
+        removed = False
+        i = 0
+        while i < len(current):
+            candidate = current[:i] + current[i + chunk:]
+            if fails(candidate):
+                current = candidate
+                removed = True
+            else:
+                i += chunk
+        if chunk == 1 and not removed:
+            break
+        if not removed:
+            chunk = max(1, chunk // 2)
+    return current
 
 
 def fuzz(runs=50, seed=0, n=5, ticks=600, events=30, **kw):
@@ -134,6 +182,10 @@ def main(argv=None):
     p.add_argument("--drop-rate", type=float, default=0.0)
     p.add_argument("--prevote", action="store_true")
     p.add_argument("--checkquorum", action="store_true")
+    p.add_argument("--bug", choices=sorted(PLANTED_BUGS),
+                   help="run a node with a deliberately planted bug")
+    p.add_argument("--shrink", action="store_true",
+                   help="shrink the first failing schedule to a minimal one")
     args = p.parse_args(argv)
     if not 3 <= args.nodes <= 25:
         p.error("--nodes must be between 3 and 25")
@@ -141,16 +193,33 @@ def main(argv=None):
         p.error("--runs and --ticks must be positive, --events >= 0")
     if not 0.0 <= args.drop_rate < 1.0:
         p.error("--drop-rate must be in [0, 1)")
-    failures = fuzz(runs=args.runs, seed=args.seed, n=args.nodes,
-                    ticks=args.ticks, events=args.events,
-                    drop_rate=args.drop_rate, pre_vote=args.prevote,
-                    check_quorum=args.checkquorum)
+    opts = dict(n=args.nodes, ticks=args.ticks, drop_rate=args.drop_rate,
+                pre_vote=args.prevote, check_quorum=args.checkquorum,
+                node_class=PLANTED_BUGS.get(args.bug, RaftNode))
+    failures = fuzz(runs=args.runs, seed=args.seed, events=args.events,
+                    **opts)
     print("fuzzed %d schedules (%d nodes, %d ticks, %d fault events each): "
           "%d failing" % (args.runs, args.nodes, args.ticks, args.events,
                           len(failures)))
     for run_seed, schedule, violations in failures:
         print("\nrun seed %d: %d violations, first at t=%d: %s"
               % (run_seed, len(violations), violations[0][0], violations[0][1]))
+    if args.shrink and failures:
+        run_seed, schedule, _ = failures[0]
+
+        def fails(candidate):
+            return bool(run_schedule(candidate, seed=run_seed,
+                                     stop_on_violation=True,
+                                     **opts).violations)
+
+        small = shrink(schedule, fails)
+        c = run_schedule(small, seed=run_seed, stop_on_violation=True, **opts)
+        print("\nshrunk run seed %d from %d to %d fault events:"
+              % (run_seed, len(schedule), len(small)))
+        for event in small:
+            print("  t=%-4d %s %s" % (event[0], event[1],
+                                      " ".join(str(x) for x in event[2:])))
+        print("  -> t=%d: %s" % c.violations[0])
     return 1 if failures else 0
 
 

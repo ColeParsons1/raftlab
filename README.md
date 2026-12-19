@@ -331,11 +331,31 @@ $ python3 -m raftlab.fuzz --runs 50 --seed 1 --prevote --checkquorum --drop-rate
 fuzzed 50 schedules (5 nodes, 600 ticks, 30 fault events each): 0 failing
 ```
 
-The tests prove it bites: a node subclass that grants votes without the
-up-to-date-log check fails on 4 of the first 10 schedules (e.g. `leader 1
-of term 5 lacks committed index 5`). Options: `--runs`, `--seed`,
-`--nodes`, `--ticks`, `--events`, `--drop-rate`, `--prevote`,
-`--checkquorum`; the exit status is 1 if any schedule failed.
+To prove it bites, `--bug careless-vote` runs nodes that grant votes
+without the up-to-date-log check. `--shrink` then delta-debugs the first
+failing schedule down to a 1-minimal reproducer (dropping any one event
+makes it pass); here 30 fault events shrink to a single partition:
+
+```
+$ python3 -m raftlab.fuzz --runs 10 --bug careless-vote --shrink
+fuzzed 10 schedules (5 nodes, 600 ticks, 30 fault events each): 4 failing
+
+run seed 271041745: 2 violations, first at t=109: leader 1 of term 5 lacks committed index 5
+...
+shrunk run seed 271041745 from 30 to 1 fault events:
+  t=36   partition ((2, 3, 5), (1, 4))
+  -> t=614: leader 4 of term 31 lacks committed index 5
+```
+
+Options: `--runs`, `--seed`, `--nodes`, `--ticks`, `--events`,
+`--drop-rate`, `--prevote`, `--checkquorum`, `--bug careless-vote`,
+`--shrink`; the exit status is 1 if any schedule failed.
+
+A known coverage gap: a node that commits earlier-term entries by
+counting replicas (the Figure 8 bug Raft section 5.4.2 prevents) was not
+caught in 100 schedules even at 10% message loss, because each new
+leader's no-op entry masks it almost always. Reaching it needs targeted
+schedules rather than uniform random faults.
 
 ## Library use
 
@@ -380,18 +400,12 @@ determinism.
 Future work is dominated by attacking the safety checker with harder
 faults and bigger clusters, not by new features:
 
-- **randomized scenario fuzzer with shrinking**: search over fault
-  schedules (partition topologies, crash timing, drop rates, cluster
-  size) for invariant violations, and auto-shrink any failing schedule to
-  a minimal reproducer
+- **smarter fuzzing**: the random fuzzer and shrinker exist
+  (`raftlab.fuzz`); next is coverage-guided schedule search that can
+  reach rare interleavings such as Raft's Figure 8
 - **scale-up scenarios**: 7- and 9-node scenario suites at multiple
   seeds and 10,000+-tick churn runs in CI, with per-run tick and message
   budgets tracked over time
-- **clock-skew injection and asymmetric (one-way) partitions**: fault
-  classes the current simulator cannot express
-- **PreVote and CheckQuorum**: stop isolated nodes inflating terms, as
-  seen in the churn run's term numbers (a safety-adjacent liveness fix
-  the checker will validate)
 - log compaction with snapshots and InstallSnapshot, and cluster
   membership changes via joint consensus — both new code paths the
   invariant checker must cover before they land
