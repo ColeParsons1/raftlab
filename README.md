@@ -99,6 +99,9 @@ runs are the roadmap's center of gravity below.
     `crash` / `restart`
   - human-readable timeline: elections, leadership, client writes,
     commits, truncations, faults
+  - clock-skew injection: `set_clock_rate(node, rate)` makes one node tick
+    `rate` times per cluster tick (0.5 = half-speed clock with slow
+    heartbeats and timeouts, 3 = a clock running three times too fast)
   - live invariant checks: election safety (≤ 1 leader per term), state
     machine safety / committed entries never overwritten, leader
     completeness

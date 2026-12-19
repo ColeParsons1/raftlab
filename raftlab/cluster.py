@@ -5,7 +5,8 @@ Each tick the cluster
 
 1. delivers every network message that is due (in deterministic order)
    to its live destination node and sends the replies,
-2. ticks every live node in id order and sends what they emit,
+2. ticks every live node in id order and sends what they emit (a node
+   with a skewed clock ticks more or less often, see ``set_clock_rate``),
 3. checks the Raft safety properties and records state changes.
 
 Invariants checked every tick (violations are collected in
@@ -59,6 +60,8 @@ class Cluster:
         self._commit_seen = {nid: 0 for nid in self.ids}
         self._crashed = set()
         self._next_cmd = 0
+        self._clock_rate = {nid: 1.0 for nid in self.ids}
+        self._clock_acc = {nid: 0.0 for nid in self.ids}
 
     # ------------------------------------------------------------------
     # timeline
@@ -88,7 +91,14 @@ class Cluster:
         for nid in self.ids:
             if nid in self._crashed:
                 continue
-            self._send_all(self.nodes[nid].tick())
+            rate = self._clock_rate[nid]
+            if rate == 1.0:
+                self._send_all(self.nodes[nid].tick())
+                continue
+            self._clock_acc[nid] += rate
+            while self._clock_acc[nid] >= 1.0:
+                self._clock_acc[nid] -= 1.0
+                self._send_all(self.nodes[nid].tick())
         self._check_invariants()
 
     def run(self, ticks):
@@ -189,6 +199,20 @@ class Cluster:
     def unblock(self, src, dst):
         self.network.unblock(src, dst)
         self.note("link %d -> %d restored" % (src, dst))
+
+    def set_clock_rate(self, nid, rate):
+        """Skew node ``nid``'s clock: it ticks ``rate`` times per cluster tick.
+
+        ``rate=0.5`` is a clock running at half speed (slow heartbeats and
+        timeouts), ``rate=3`` one running three times too fast.
+        """
+        if nid not in self.nodes:
+            raise ValueError("no node %r" % (nid,))
+        if not 0 < rate <= 10:
+            raise ValueError("clock rate must be in (0, 10]")
+        self._clock_rate[nid] = float(rate)
+        self._clock_acc[nid] = 0.0
+        self.note("node %d clock runs at %gx" % (nid, rate))
 
     def heal(self):
         self.network.heal()

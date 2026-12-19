@@ -108,6 +108,36 @@ class TestCluster(unittest.TestCase):
                       c.format_timeline())
         self.assertEqual(c.violations, [])
 
+    def test_clock_rate_scales_node_ticks(self):
+        c = Cluster(n=3, seed=0, election_timeout=(1000, 1000))
+        c.set_clock_rate(1, 0.5)
+        c.set_clock_rate(2, 3)
+        c.run(40)
+        self.assertEqual(c.nodes[1]._elapsed, 20)
+        self.assertEqual(c.nodes[2]._elapsed, 120)
+        self.assertEqual(c.nodes[3]._elapsed, 40)
+        self.assertRaises(ValueError, c.set_clock_rate, 1, 0)
+        self.assertRaises(ValueError, c.set_clock_rate, 9, 1)
+
+    def test_slow_leader_clock_causes_elections_but_stays_safe(self):
+        c = Cluster(n=5, seed=8)
+        c.run_until(lambda cl: cl.stable_leader() is not None, 150)
+        lead = c.leader()
+        c.set_clock_rate(lead, 0.1)   # heartbeats every 50 ticks > timeout
+        accepted = []
+        for _ in range(100):
+            res = c.submit()
+            if res:
+                accepted.append(res)
+            c.run(4)
+        # followers time out between its heartbeats and replace it
+        self.assertNotEqual(c.stable_leader(), lead)
+        self.assertGreaterEqual(len(c.leaders_by_term), 2)
+        c.set_clock_rate(lead, 1)
+        c.run(150)
+        self.assertGreater(sum(c.is_committed(i, t) for _, i, t in accepted), 0)
+        self.assertEqual(c.violations, [])
+
     def test_timeline_is_readable(self):
         c = Cluster(n=3, seed=3)
         c.run(80)
