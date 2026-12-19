@@ -138,6 +138,31 @@ class TestCluster(unittest.TestCase):
         self.assertGreater(sum(c.is_committed(i, t) for _, i, t in accepted), 0)
         self.assertEqual(c.violations, [])
 
+    def test_timeline_for_one_node(self):
+        c = Cluster(n=5, seed=6)
+        c.run_until(lambda cl: cl.stable_leader() is not None, 150)
+        lead = c.leader()
+        other = [x for x in c.ids if x != lead][0]
+        bystander = [x for x in c.ids if x not in (lead, other)][0]
+        c.submit("w")
+        c.block(other, bystander)
+        c.crash(other)
+        c.run(10)
+        c.heal()
+        lead_rows = [t for _, t in c.timeline_for(lead)]
+        self.assertTrue(any("becomes LEADER" in t for t in lead_rows))
+        self.assertTrue(any(t.startswith("client -> node %d" % lead)
+                            for t in lead_rows))
+        self.assertFalse(any("node %d crashes" % other in t for t in lead_rows))
+        other_rows = [t for _, t in c.timeline_for(other)]
+        self.assertIn("** node %d crashes" % other, other_rows)
+        self.assertIn("** link %d -> %d fails (one way)" % (other, bystander),
+                      other_rows)
+        self.assertIn("** network healed", other_rows)
+        self.assertFalse(any("becomes LEADER" in t for t in other_rows))
+        self.assertIn("** link %d -> %d fails (one way)" % (other, bystander),
+                      [t for _, t in c.timeline_for(bystander)])
+
     def test_timeline_is_readable(self):
         c = Cluster(n=3, seed=3)
         c.run(80)

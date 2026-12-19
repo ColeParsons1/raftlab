@@ -370,6 +370,20 @@ first K events; `-1` for all, `0` for none). `--drop-rate P` adds random message
 0.02); every scenario stays safe and meets its checks at 5% loss on seeds
 1, 7 and 13, e.g. `python3 -m raftlab --scenario heal --drop-rate 0.05`
 still catches the lagging node up with all 40 writes committed.
+`--node N` narrows the timeline to one node's story (its own events, faults
+naming it, writes it took, heals and violations):
+
+```
+$ python3 -m raftlab --scenario partition --seed 7 --node 1 --timeline -1
+== raftlab scenario 'partition', seed 7, 5 nodes, 238 ticks ==
+
+-- timeline (3 of 3 events about node 1) --
+t=   54  ** partition [1, 4] | [2, 3, 5]
+t=  118  ** network healed
+t=  122  node 1 drops 3 conflicting entries from index 5
+...
+```
+
 `--json` prints one JSON object instead of
 text (`--timeline` still limits the events). The exit status is non-zero
 if any safety invariant was violated.

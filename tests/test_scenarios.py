@@ -143,6 +143,17 @@ class TestScenarios(unittest.TestCase):
         self.assertEqual(code, 0)
         self.assertTrue(json.loads(buf.getvalue())["report"]["caught_up"])
 
+    def test_cli_node_filter(self):
+        buf = io.StringIO()
+        with redirect_stdout(buf):
+            code = cli.main(["--scenario", "partition", "--node", "1",
+                             "--timeline", "-1"])
+        self.assertEqual(code, 0)
+        out = buf.getvalue()
+        self.assertIn("events about node 1) --", out)
+        self.assertIn("node 1 drops 3 conflicting entries", out)
+        self.assertNotIn("node 3 becomes LEADER", out)
+
     def test_cli_json_output(self):
         buf = io.StringIO()
         with redirect_stdout(buf):
@@ -163,7 +174,8 @@ class TestScenarios(unittest.TestCase):
         for argv in (["--nodes", "2"], ["--nodes", "0"], ["--nodes", "99"],
                      ["--timeline", "-5"], ["--ticks", "50"],
                      ["--scenario", "churn", "--ticks", "0"],
-                     ["--drop-rate", "1.0"], ["--drop-rate", "-0.1"]):
+                     ["--drop-rate", "1.0"], ["--drop-rate", "-0.1"],
+                     ["--node", "6"], ["--node", "0"]):
             err = io.StringIO()
             with redirect_stderr(err), self.assertRaises(SystemExit) as cm:
                 cli.main(argv)

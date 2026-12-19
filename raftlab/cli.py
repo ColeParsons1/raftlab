@@ -27,6 +27,8 @@ def main(argv=None):
     p.add_argument("--json", action="store_true",
                    help="print one JSON object (report, nodes, messages, "
                         "timeline) instead of text")
+    p.add_argument("--node", type=int,
+                   help="only show timeline events about this node")
     p.add_argument("--timeline", type=int, default=60,
                    help="max timeline lines to print (0 = none, -1 = all)")
     args = p.parse_args(argv)
@@ -36,6 +38,8 @@ def main(argv=None):
                 % (MIN_NODES, MAX_NODES, args.nodes))
     if args.timeline < -1:
         p.error("--timeline must be -1 (all), 0 (none) or a positive count")
+    if args.node is not None and not 1 <= args.node <= args.nodes:
+        p.error("--node must be between 1 and %d" % args.nodes)
     extra = {}
     if args.drop_rate is not None:
         if not 0.0 <= args.drop_rate < 1.0:
@@ -54,8 +58,10 @@ def main(argv=None):
                                                check_quorum=args.checkquorum,
                                                **extra)
     ok = report.get("violations", 0) == 0
+    all_rows = cluster.timeline if args.node is None \
+        else cluster.timeline_for(args.node)
     if args.json:
-        rows = cluster.timeline
+        rows = all_rows
         if args.timeline >= 0:
             rows = rows[:args.timeline]
         print(json.dumps({
@@ -84,10 +90,12 @@ def main(argv=None):
                                             ("checkquorum", args.checkquorum))
                      if on), cluster.now))
     if args.timeline:
-        rows = cluster.timeline
+        rows = all_rows
         limit = len(rows) if args.timeline < 0 else args.timeline
-        print("\n-- timeline (%d of %d events) --" % (min(limit, len(rows)), len(rows)))
-        print(cluster.format_timeline(limit))
+        print("\n-- timeline (%d of %d events%s) --"
+              % (min(limit, len(rows)), len(rows),
+                 "" if args.node is None else " about node %d" % args.node))
+        print(cluster.format_timeline(limit, rows=rows))
     print("\n-- final state --")
     print(cluster.summary())
     stats = cluster.network.stats

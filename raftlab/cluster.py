@@ -24,6 +24,7 @@ Invariants checked every tick (violations are collected in
 """
 
 import random
+import re
 
 from .network import Network
 from .node import LEADER, RaftNode
@@ -73,8 +74,24 @@ class Cluster:
     def note(self, text):
         self.timeline.append((self.now, "** " + text))
 
-    def format_timeline(self, limit=None):
-        rows = self.timeline if limit is None else self.timeline[:limit]
+    def timeline_for(self, nid):
+        """Timeline rows about node ``nid``: its own events, faults naming
+        it, client writes it took, plus heals and violations."""
+        own = re.compile(r"\bnode %d\b|\[[^\]]*\b%d\b[^\]]*\]|\b%d -> \d+\b|"
+                         r"-> %d\b" % (nid, nid, nid, nid))
+        out = []
+        for t, text in self.timeline:
+            if text.startswith("node "):
+                if text.split()[1] == str(nid):
+                    out.append((t, text))
+            elif text.startswith("!!") or own.search(text) or \
+                    text in ("** network healed",) or "cluster of" in text:
+                out.append((t, text))
+        return out
+
+    def format_timeline(self, limit=None, rows=None):
+        rows = self.timeline if rows is None else rows
+        rows = rows if limit is None else rows[:limit]
         return "\n".join("t=%5d  %s" % (t, text) for t, text in rows)
 
     # ------------------------------------------------------------------
