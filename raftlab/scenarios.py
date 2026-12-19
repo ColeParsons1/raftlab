@@ -3,7 +3,8 @@
 
 * ``election``  -- cold start: a leader emerges within bounded ticks, then
                    the leader crashes and a new one is elected.
-* ``partition`` -- the leader is cut off with one follower (minority).  The
+* ``partition`` -- the leader is cut off in the largest possible minority
+                   ((n - 1) // 2 nodes; with 5 nodes, it and one follower).  The
                    majority elects a new leader and commits writes; writes
                    sent to the stranded old leader never commit and are
                    discarded when the partition heals.
@@ -63,8 +64,11 @@ def partition(seed=7, n=5):
     before = _commit_writes(c, 3, "pre-")
     c.run(20)
     others = [x for x in c.ids if x != old]
-    minority = [old, others[0]]
-    majority = others[1:]
+    # the largest group that is still a minority: (n - 1) // 2 nodes,
+    # the old leader plus as many followers as that allows
+    cut = (n - 1) // 2 - 1
+    minority = [old] + others[:cut]
+    majority = others[cut:]
     c.partition(minority, majority)
     # writes to the stranded leader: it still believes it leads
     stranded = []

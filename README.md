@@ -138,8 +138,9 @@ safety invariants: OK
 
 (The 10 "dropped" messages were addressed to the crashed node.)
 
-The partition scenario cuts the leader off with one follower. The
-majority side elects node 3 and commits its writes; the three writes the
+The partition scenario cuts the leader off in the largest group that is
+still a minority ((n - 1) // 2 nodes: the leader and one follower on 5
+nodes, the leader alone on 3 or 4). The majority side elects node 3 and commits its writes; the three writes the
 stranded old leader accepted are never committed and get truncated when the
 network heals:
 

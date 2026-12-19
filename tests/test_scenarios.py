@@ -28,6 +28,15 @@ class TestScenarios(unittest.TestCase):
             self.assertTrue(r["logs_converged"])
             self.assertEqual(r["violations"], 0)
 
+    def test_partition_minority_is_a_minority_for_any_size(self):
+        for n in (3, 4, 5, 6, 7):
+            c, r = partition(seed=7, n=n)
+            self.assertEqual(len(r["minority"]), (n - 1) // 2, n)
+            self.assertIsNotNone(r["new_leader"], (n, r))
+            self.assertTrue(r["majority_writes_survive_heal"], (n, r))
+            self.assertEqual(r["stranded_writes_committed"], 0)
+            self.assertEqual(r["violations"], 0)
+
     def test_lagging_node_catches_up_after_heal(self):
         for seed in SEEDS:
             c, r = heal(seed=seed)
