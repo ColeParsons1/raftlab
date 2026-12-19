@@ -27,6 +27,8 @@ writes that can never commit.
 Log indices are 1-based; ``log[0]`` is a sentinel entry with term 0.
 """
 
+from collections import namedtuple
+
 FOLLOWER = "follower"
 CANDIDATE = "candidate"
 PRECANDIDATE = "precandidate"
@@ -35,12 +37,11 @@ LEADER = "leader"
 NOOP = None  # command value of the leader's no-op entry
 
 
-class Entry:
-    __slots__ = ("term", "command")
+class Entry(namedtuple("Entry", "term command")):
+    """An immutable log entry.  Being a tuple, entries compare by value, so
+    the cluster's safety checker can compare whole log prefixes in C."""
 
-    def __init__(self, term, command):
-        self.term = term
-        self.command = command
+    __slots__ = ()
 
     def as_tuple(self):
         return (self.term, self.command)

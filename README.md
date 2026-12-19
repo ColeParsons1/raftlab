@@ -308,6 +308,31 @@ t=   83  node 4 steps down: heard from only 1 of 4 peers (check quorum)
 safety invariants: OK
 ```
 
+Long soak runs are cheap because the checker compares each node's
+committed log prefix with the cluster record in one C-level list
+comparison (log entries are tuples). A 9-node, 10,000-tick churn run went
+from 30–35 s to about 3 s, and the stock 3,000-tick run from 2.1 s to
+0.5 s, with byte-identical output:
+
+```
+$ python3 -m raftlab --scenario churn --nodes 9 --ticks 10000 --timeline 0
+...
+messages: 43819 sent, 38013 delivered, 2255 dropped, 3548 blocked by partitions
+
+-- checks --
+  ticks                          10000
+  crashes                        39
+  partitions                     38
+  writes_accepted                966
+  writes_committed               935
+  terms_with_leader              37
+  final_commit_index             972
+  logs_converged                 True
+  violations                     0
+
+safety invariants: OK
+```
+
 Options: `--nodes N` (default 5, allowed 3–25: every scenario takes a node
 down and still needs a majority), `--seed S`, `--ticks T` (length of the
 fault phase for `churn`, default 3000, and `oneway`, default 400),

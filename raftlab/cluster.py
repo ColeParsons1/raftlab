@@ -57,6 +57,7 @@ class Cluster:
         self.violations = []
         self.leaders_by_term = {}    # term -> node id
         self.committed = {}          # index -> (term, command), cluster-wide
+        self._clog = []              # the same entries as a list, index - 1
         self._commit_seen = {nid: 0 for nid in self.ids}
         self._crashed = set()
         self._next_cmd = 0
@@ -261,19 +262,26 @@ class Cluster:
                                    node.commit_index))
             self._commit_seen[nid] = node.commit_index
             # every entry up to this node's commit index must match the
-            # cluster-wide committed record (covers "never overwritten")
-            for idx in range(1, node.commit_index + 1):
-                if idx > node.last_index:
-                    self._violation("node %d commit index beyond its log" % nid)
-                    break
+            # cluster-wide committed record (covers "never overwritten").
+            # Entries are tuples, so the common all-equal case is one
+            # C-level list comparison instead of a Python loop per index.
+            k = node.commit_index
+            if k > node.last_index:
+                self._violation("node %d commit index beyond its log" % nid)
+                continue
+            known = min(k, len(self._clog))
+            if node.log[1:known + 1] != self._clog[:known]:
+                for idx in range(1, known + 1):
+                    entry = node.log[idx].as_tuple()
+                    if entry != self._clog[idx - 1]:
+                        self._violation("node %d index %d holds %r but %r was "
+                                        "committed" % (nid, idx, entry,
+                                                       self._clog[idx - 1]))
+            for idx in range(known + 1, k + 1):
                 entry = node.log[idx].as_tuple()
-                known = self.committed.get(idx)
-                if known is None:
-                    self.committed[idx] = entry
-                    if entry[1] is not None:
-                        self.timeline.append(
-                            (self.now, "committed index %d: %r (term %d)"
-                             % (idx, entry[1], entry[0])))
-                elif known != entry:
-                    self._violation("node %d index %d holds %r but %r was "
-                                    "committed" % (nid, idx, entry, known))
+                self.committed[idx] = entry
+                self._clog.append(entry)
+                if entry[1] is not None:
+                    self.timeline.append(
+                        (self.now, "committed index %d: %r (term %d)"
+                         % (idx, entry[1], entry[0])))
