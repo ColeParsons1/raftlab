@@ -184,6 +184,20 @@ class Cluster:
                               "(term %d)" % (target, command, index, term)))
         return target, index, term
 
+    def transfer(self, target):
+        """Ask the current leader to hand leadership to ``target``.
+
+        Returns True if the leader started the transfer.
+        """
+        lead = self.leader()
+        if lead is None or target == lead or target in self._crashed:
+            return False
+        msgs = self.nodes[lead].transfer_leadership(target)
+        if msgs is None:
+            return False
+        self._send_all(msgs)
+        return True
+
     def partition(self, *groups):
         self.network.partition(*groups)
         self.note("partition %s" % " | ".join(str(g) for g in self.network.groups()))

@@ -91,6 +91,11 @@ runs are the roadmap's center of gravity below.
     could win, without bumping its term; peers that heard from a leader
     within the minimum election timeout refuse, so a node cut off from the
     cluster keeps its term and does not depose the leader when it returns
+  - leadership transfer (`transfer_leadership(target)` /
+    `Cluster.transfer(target)`): the leader stops taking writes, brings the
+    target up to date, then sends TimeoutNow so it starts an election at
+    once; a transfer that has not finished within an election timeout is
+    abandoned and writes resume
   - optional CheckQuorum (`check_quorum=True`): a leader that has not heard
     from a majority within one maximum election timeout steps down, so a
     leader stranded in a minority stops accepting writes that cannot commit
@@ -106,9 +111,10 @@ runs are the roadmap's center of gravity below.
     machine safety / committed entries never overwritten, leader
     completeness
 - **Scenarios** (`raftlab/scenarios.py`): `election`, `partition`, `heal`,
-  `oneway` (a follower that can send but not receive), `churn` (randomized crashes, restarts, partitions, 2% message loss and
+  `oneway` (a follower that can send but not receive), `transfer`
+  (leadership handed to a chosen follower), `churn` (randomized crashes, restarts, partitions, 2% message loss and
   client load for 3000 ticks)
-- **CLI**: `python3 -m raftlab --scenario election|partition|heal|oneway|churn --seed 7 [--prevote] [--checkquorum]`
+- **CLI**: `python3 -m raftlab --scenario election|partition|heal|oneway|transfer|churn --seed 7 [--prevote] [--checkquorum]`
 
 ## Requirements
 
@@ -288,6 +294,26 @@ $ python3 -m raftlab --scenario oneway --seed 7 --prevote --timeline 0
   writes_accepted                100
   writes_committed               100
   logs_converged                 True
+  violations                     0
+```
+
+The transfer scenario hands leadership to the highest-numbered follower.
+The new leader is in place 4 ticks after the request, with no election
+timeout waited and all 10 writes committed:
+
+```
+$ python3 -m raftlab --scenario transfer --seed 7 --timeline -1
+...
+t=   40  node 4 transfers leadership to 5
+t=   41  node 5 gets TimeoutNow from 4
+t=   41  node 5 times out, starts election for term 2
+t=   42  node 4 steps down (term 2)
+t=   44  node 5 becomes LEADER for term 2 with votes [1, 2, 5]
+...
+  ticks_to_new_leader            7
+  new_leader                     5
+  writes_committed               10
+  writes_accepted                10
   violations                     0
 ```
 

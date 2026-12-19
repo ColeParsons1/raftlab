@@ -22,7 +22,9 @@ so a node cut off from the cluster no longer inflates terms and disrupts
 the leader when it reconnects.  Optional CheckQuorum (``check_quorum=True``)
 makes a leader step down when it has not heard from a majority within an
 election timeout, so a leader stranded in a minority stops accepting
-writes that can never commit.
+writes that can never commit.  Leadership transfer (thesis section 3.10):
+``transfer_leadership(target)`` stops new writes, brings ``target`` up to
+date and then tells it to start an election at once (TimeoutNow).
 
 Log indices are 1-based; ``log[0]`` is a sentinel entry with term 0.
 """
@@ -86,6 +88,8 @@ class RaftNode:
         self._since_heartbeat = 0
         self._heard = set()        # peers heard from this quorum window
         self._quorum_elapsed = 0
+        self._transfer_to = None   # leadership transfer target, if any
+        self._transfer_elapsed = 0
 
     # ------------------------------------------------------------------
     # helpers
@@ -121,6 +125,7 @@ class RaftNode:
         self.leader_id = leader
         self.votes = set()
         self.pre_votes = set()
+        self._transfer_to = None
         if was == LEADER:
             self._event("steps down (term %d)" % self.current_term)
 
@@ -133,6 +138,12 @@ class RaftNode:
 
     def tick(self):
         if self.role == LEADER:
+            if self._transfer_to is not None:
+                self._transfer_elapsed += 1
+                if self._transfer_elapsed >= self.election_timeout[1]:
+                    self._event("abandons leadership transfer to %s"
+                                % self._transfer_to)
+                    self._transfer_to = None
             if self.check_quorum:
                 self._quorum_elapsed += 1
                 if self._quorum_elapsed >= self.election_timeout[1]:
@@ -170,13 +181,30 @@ class RaftNode:
 
     def client_request(self, command):
         """Append ``command`` if leader; returns (index, term) or None."""
-        if self.role != LEADER:
+        if self.role != LEADER or self._transfer_to is not None:
             return None
         self.log.append(Entry(self.current_term, command))
         self.match_index[self.id] = self.last_index
         if not self.peers:
             self._advance_commit()  # a lone node is its own majority
         return self.last_index, self.current_term
+
+    def transfer_leadership(self, target):
+        """Hand leadership to ``target``; returns messages, or None if refused."""
+        if self.role != LEADER or target not in self.peers:
+            return None
+        self._transfer_to = target
+        self._transfer_elapsed = 0
+        self._event("transfers leadership to %s" % target)
+        if self.match_index.get(target, 0) >= self.last_index:
+            return [self._msg(target, "timeout_now")]
+        return [self._append_for(target)]
+
+    def _on_timeout_now(self, msg):
+        if msg["term"] != self.current_term or self.role == LEADER:
+            return []
+        self._event("gets TimeoutNow from %s" % msg["src"])
+        return self._start_election()  # skips PreVote on purpose
 
     # ------------------------------------------------------------------
     # elections
@@ -338,6 +366,9 @@ class RaftNode:
             self._advance_commit()
             if self.next_index[peer] <= self.last_index:
                 return [self._append_for(peer)]  # keep streaming the backlog
+            if peer == self._transfer_to and \
+                    self.match_index[peer] >= self.last_index:
+                return [self._msg(peer, "timeout_now")]
             return []
         # back off quickly using the follower's hint, then retry
         self.next_index[peer] = max(1, min(self.next_index[peer] - 1,

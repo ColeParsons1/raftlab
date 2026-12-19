@@ -15,6 +15,8 @@
                    into it fails).  It keeps timing out; without PreVote
                    its ever-higher terms repeatedly depose working
                    leaders, with PreVote the cluster ignores it.
+* ``transfer``  -- the leader hands leadership to a chosen follower with
+                   TimeoutNow; no write is lost and no timeout is waited.
 * ``churn``     -- randomized crashes, restarts, partitions and client
                    writes for a long run, with every safety invariant
                    checked on every tick.
@@ -178,6 +180,28 @@ def oneway(seed=7, n=5, pre_vote=False, check_quorum=False, fault_ticks=400):
     }
 
 
+def transfer(seed=7, n=5, pre_vote=False, check_quorum=False):
+    c = Cluster(n=n, seed=seed, pre_vote=pre_vote, check_quorum=check_quorum)
+    _, old = _wait_leader(c)
+    before = _commit_writes(c, 5, "pre-")
+    target = max(x for x in c.ids if x != old)
+    started = c.transfer(target)
+    used = c.run_until(lambda cl: cl.stable_leader() == target, ELECTION_BOUND)
+    after = _commit_writes(c, 5, "post-")
+    c.run(30)
+    writes = before + after
+    return c, {
+        "old_leader": old,
+        "target": target,
+        "transfer_started": started,
+        "ticks_to_new_leader": used,
+        "new_leader": c.stable_leader(),
+        "writes_committed": sum(1 for r in writes if c.is_committed(r[1], r[2])),
+        "writes_accepted": len(writes),
+        "violations": len(c.violations),
+    }
+
+
 def churn(seed=7, n=5, ticks=3000, pre_vote=False,
           check_quorum=False):
     c = Cluster(n=n, seed=seed, drop_rate=0.02, pre_vote=pre_vote,
@@ -239,5 +263,6 @@ SCENARIOS = {
     "partition": partition,
     "heal": heal,
     "oneway": oneway,
+    "transfer": transfer,
     "churn": churn,
 }
