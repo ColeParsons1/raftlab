@@ -64,6 +64,30 @@ class TestCluster(unittest.TestCase):
         c._check_invariants()
         self.assertTrue(any("was committed" in v for _, v in c.violations))
 
+    def test_checker_detects_commit_index_regression(self):
+        c = Cluster(n=3, seed=1)
+        c.run_until(lambda cl: cl.stable_leader() is not None, 150)
+        c.submit("a")
+        c.submit("b")
+        c.run(30)
+        victim = c.nodes[c.ids[0]]
+        self.assertGreaterEqual(victim.commit_index, 2)
+        victim.commit_index = 1
+        c._check_invariants()
+        self.assertTrue(any("went back" in v for _, v in c.violations))
+
+    def test_restart_resets_commit_tracking_without_violation(self):
+        c = Cluster(n=3, seed=1)
+        c.run_until(lambda cl: cl.stable_leader() is not None, 150)
+        c.submit("a")
+        c.run(30)
+        follower = [x for x in c.ids if x != c.leader()][0]
+        c.crash(follower)
+        c.run(5)
+        c.restart(follower)
+        c.run(30)
+        self.assertEqual(c.violations, [])
+
     def test_timeline_is_readable(self):
         c = Cluster(n=3, seed=3)
         c.run(80)

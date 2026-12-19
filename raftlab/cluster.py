@@ -18,6 +18,8 @@ Invariants checked every tick (violations are collected in
   commit index.
 * **Leader completeness (observable form)** -- the leader of a term holds
   every entry committed in earlier terms.
+* **Commit monotonicity** -- a node's commit index never moves backwards
+  between restarts (a crash legitimately resets it to 0).
 """
 
 import random
@@ -216,6 +218,11 @@ class Cluster:
                 elif prev != nid:
                     self._violation("two leaders in term %d: %d and %d"
                                     % (node.current_term, prev, nid))
+            if node.commit_index < self._commit_seen[nid]:
+                self._violation("node %d commit index went back from %d to %d"
+                                % (nid, self._commit_seen[nid],
+                                   node.commit_index))
+            self._commit_seen[nid] = node.commit_index
             # every entry up to this node's commit index must match the
             # cluster-wide committed record (covers "never overwritten")
             for idx in range(1, node.commit_index + 1):
