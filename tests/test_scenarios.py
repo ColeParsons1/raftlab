@@ -1,6 +1,6 @@
 import io
 import unittest
-from contextlib import redirect_stdout
+from contextlib import redirect_stderr, redirect_stdout
 
 from raftlab import cli
 from raftlab.scenarios import ELECTION_BOUND, SCENARIOS, churn, election, heal, partition
@@ -78,6 +78,15 @@ class TestScenarios(unittest.TestCase):
             code = cli.main(["--scenario", "heal", "--seed", "7", "--timeline", "5"])
         self.assertEqual(code, 0)
         self.assertIn("safety invariants: OK", buf.getvalue())
+
+    def test_cli_rejects_bad_arguments(self):
+        for argv in (["--nodes", "2"], ["--nodes", "0"], ["--nodes", "99"],
+                     ["--timeline", "-5"]):
+            err = io.StringIO()
+            with redirect_stderr(err), self.assertRaises(SystemExit) as cm:
+                cli.main(argv)
+            self.assertEqual(cm.exception.code, 2, argv)
+            self.assertIn("must be", err.getvalue())
 
 
 if __name__ == "__main__":

@@ -182,6 +182,12 @@ def churn(seed=7, n=5, ticks=3000):
     }
 
 
+# Every scenario crashes or cuts off at least one node and still needs a
+# working majority, which takes three nodes.  The upper bound keeps a run
+# inside the CLI's time budget.
+MIN_NODES = 3
+MAX_NODES = 25
+
 SCENARIOS = {
     "election": election,
     "partition": partition,

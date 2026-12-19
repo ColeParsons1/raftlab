@@ -3,7 +3,7 @@
 import argparse
 import sys
 
-from .scenarios import SCENARIOS
+from .scenarios import MAX_NODES, MIN_NODES, SCENARIOS
 
 
 def main(argv=None):
@@ -15,6 +15,12 @@ def main(argv=None):
     p.add_argument("--timeline", type=int, default=60,
                    help="max timeline lines to print (0 = none, -1 = all)")
     args = p.parse_args(argv)
+    if not MIN_NODES <= args.nodes <= MAX_NODES:
+        p.error("--nodes must be between %d and %d (got %d): every scenario "
+                "takes a node down and still needs a majority"
+                % (MIN_NODES, MAX_NODES, args.nodes))
+    if args.timeline < -1:
+        p.error("--timeline must be -1 (all), 0 (none) or a positive count")
 
     cluster, report = SCENARIOS[args.scenario](seed=args.seed, n=args.nodes)
     print("== raftlab scenario %r, seed %d, %d nodes, %d ticks =="

@@ -226,7 +226,8 @@ messages: 6093 sent, 5275 delivered, 330 dropped, 486 blocked by partitions
 safety invariants: OK
 ```
 
-Options: `--nodes N` (default 5), `--seed S`, `--timeline K` (print the
+Options: `--nodes N` (default 5, allowed 3–25: every scenario takes a node
+down and still needs a majority), `--seed S`, `--timeline K` (print the
 first K events; `-1` for all, `0` for none). The exit status is non-zero
 if any safety invariant was violated.
 
