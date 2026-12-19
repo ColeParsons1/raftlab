@@ -239,8 +239,12 @@ class RaftNode:
                 del self.log[idx:]  # conflict: drop it and everything after
             self.log.append(Entry(term, command))
         match = prev + len(msg["entries"])
-        if msg["leader_commit"] > self.commit_index:
-            self.commit_index = min(msg["leader_commit"], match)
+        # A delayed, shorter AppendEntries can arrive after a longer one, so
+        # ``match`` may be below what this node already committed: the
+        # commit index must only ever move forward.
+        new_commit = min(msg["leader_commit"], match)
+        if new_commit > self.commit_index:
+            self.commit_index = new_commit
             self._apply()
         return [self._msg(msg["src"], "append_reply", success=True,
                           match_index=match, last_index=self.last_index)]

@@ -88,6 +88,17 @@ class TestReplicationRules(unittest.TestCase):
         n.receive(self.ae(0, 0, [(1, "a")]))  # delayed older message
         self.assertEqual(n.last_index, 3)
 
+    def test_delayed_short_append_never_lowers_commit_index(self):
+        n = node()
+        n.receive(self.ae(0, 0, [(2, "a"), (2, "b"), (2, "c"), (2, "d")], commit=3))
+        self.assertEqual(n.commit_index, 3)
+        # an older one-entry message arrives late carrying a newer commit
+        r = n.receive(self.ae(0, 0, [(2, "a")], commit=4))[0]
+        self.assertTrue(r["success"])
+        self.assertEqual(n.commit_index, 3)
+        self.assertEqual(n.last_applied, 3)
+        self.assertEqual(n.applied, ["a", "b", "c"])
+
     def test_leader_only_commits_current_term_by_counting(self):
         n = node()
         n.log.append(Entry(1, "old"))
