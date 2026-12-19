@@ -89,6 +89,9 @@ runs are the roadmap's center of gravity below.
     could win, without bumping its term; peers that heard from a leader
     within the minimum election timeout refuse, so a node cut off from the
     cluster keeps its term and does not depose the leader when it returns
+  - optional CheckQuorum (`check_quorum=True`): a leader that has not heard
+    from a majority within one maximum election timeout steps down, so a
+    leader stranded in a minority stops accepting writes that cannot commit
 - **Cluster** (`raftlab/cluster.py`)
   - tick-driven runner, client `submit`, `partition` / `isolate` / `heal` /
     `crash` / `restart`
@@ -100,7 +103,7 @@ runs are the roadmap's center of gravity below.
 - **Scenarios** (`raftlab/scenarios.py`): `election`, `partition`, `heal`,
   `churn` (randomized crashes, restarts, partitions, 2% message loss and
   client load for 3000 ticks)
-- **CLI**: `python3 -m raftlab --scenario election|partition|heal|churn --seed 7 [--prevote]`
+- **CLI**: `python3 -m raftlab --scenario election|partition|heal|churn --seed 7 [--prevote] [--checkquorum]`
 
 ## Requirements
 
@@ -248,6 +251,23 @@ node  role       term  log  commit  applied
    5  follower      5  275     275      271
 ...
   terms_with_leader              4
+...
+safety invariants: OK
+```
+
+`--checkquorum` makes a stranded leader give up. In the partition scenario
+the old leader, cut off at t=54, steps down 29 ticks later instead of
+leading its minority until the heal:
+
+```
+$ python3 -m raftlab --scenario partition --seed 7 --checkquorum --timeline -1
+== raftlab scenario 'partition', seed 7, 5 nodes, checkquorum, 238 ticks ==
+...
+t=   54  ** partition [1, 4] | [2, 3, 5]
+...
+t=   70  node 3 becomes LEADER for term 2 with votes [2, 3, 5]
+...
+t=   83  node 4 steps down: heard from only 1 of 4 peers (check quorum)
 ...
 safety invariants: OK
 ```

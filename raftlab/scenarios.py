@@ -40,8 +40,10 @@ def _commit_writes(cluster, count, prefix, spacing=3):
     return accepted
 
 
-def election(seed=7, n=5, pre_vote=False):
-    c = Cluster(n=n, seed=seed, pre_vote=pre_vote)
+def election(seed=7, n=5, pre_vote=False,
+          check_quorum=False):
+    c = Cluster(n=n, seed=seed, pre_vote=pre_vote,
+                check_quorum=check_quorum)
     c.note("cluster of %d nodes boots; everyone is a follower" % n)
     first_ticks, first = _wait_leader(c)
     c.run(20)
@@ -58,8 +60,10 @@ def election(seed=7, n=5, pre_vote=False):
     }
 
 
-def partition(seed=7, n=5, pre_vote=False):
-    c = Cluster(n=n, seed=seed, pre_vote=pre_vote)
+def partition(seed=7, n=5, pre_vote=False,
+          check_quorum=False):
+    c = Cluster(n=n, seed=seed, pre_vote=pre_vote,
+                check_quorum=check_quorum)
     _, old = _wait_leader(c)
     before = _commit_writes(c, 3, "pre-")
     c.run(20)
@@ -98,8 +102,10 @@ def partition(seed=7, n=5, pre_vote=False):
     }
 
 
-def heal(seed=7, n=5, pre_vote=False):
-    c = Cluster(n=n, seed=seed, pre_vote=pre_vote)
+def heal(seed=7, n=5, pre_vote=False,
+          check_quorum=False):
+    c = Cluster(n=n, seed=seed, pre_vote=pre_vote,
+                check_quorum=check_quorum)
     _, lead = _wait_leader(c)
     _commit_writes(c, 2, "a")
     c.run(15)
@@ -134,8 +140,10 @@ def heal(seed=7, n=5, pre_vote=False):
     }
 
 
-def churn(seed=7, n=5, ticks=3000, pre_vote=False):
-    c = Cluster(n=n, seed=seed, drop_rate=0.02, pre_vote=pre_vote)
+def churn(seed=7, n=5, ticks=3000, pre_vote=False,
+          check_quorum=False):
+    c = Cluster(n=n, seed=seed, drop_rate=0.02, pre_vote=pre_vote,
+                check_quorum=check_quorum)
     rng = random.Random(seed * 7919 + 1)
     accepted = []
     crashes = partitions = 0

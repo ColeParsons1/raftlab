@@ -19,7 +19,10 @@ crash/restart that keeps only the persistent state (term, vote, log), and
 optional PreVote (Raft thesis section 9.6): with ``pre_vote=True`` a node
 that times out first asks whether it *could* win before it bumps its term,
 so a node cut off from the cluster no longer inflates terms and disrupts
-the leader when it reconnects.
+the leader when it reconnects.  Optional CheckQuorum (``check_quorum=True``)
+makes a leader step down when it has not heard from a majority within an
+election timeout, so a leader stranded in a minority stops accepting
+writes that can never commit.
 
 Log indices are 1-based; ``log[0]`` is a sentinel entry with term 0.
 """
@@ -49,7 +52,7 @@ class Entry:
 class RaftNode:
     def __init__(self, node_id, peers, rng, election_timeout=(15, 30),
                  heartbeat_interval=5, max_batch=16, log_event=None,
-                 pre_vote=False):
+                 pre_vote=False, check_quorum=False):
         self.id = node_id
         self.peers = sorted(p for p in peers if p != node_id)
         self.rng = rng
@@ -57,6 +60,7 @@ class RaftNode:
         self.heartbeat_interval = heartbeat_interval
         self.max_batch = max_batch
         self.pre_vote = pre_vote
+        self.check_quorum = check_quorum
         self._log_event = log_event or (lambda node, text: None)
 
         # persistent state
@@ -79,6 +83,8 @@ class RaftNode:
         self._elapsed = 0
         self._timeout = self._draw_timeout()
         self._since_heartbeat = 0
+        self._heard = set()        # peers heard from this quorum window
+        self._quorum_elapsed = 0
 
     # ------------------------------------------------------------------
     # helpers
@@ -126,6 +132,19 @@ class RaftNode:
 
     def tick(self):
         if self.role == LEADER:
+            if self.check_quorum:
+                self._quorum_elapsed += 1
+                if self._quorum_elapsed >= self.election_timeout[1]:
+                    if len(self._heard) + 1 < self.quorum():
+                        self._event("steps down: heard from only %d of %d "
+                                    "peers (check quorum)"
+                                    % (len(self._heard), len(self.peers)))
+                        self.role = FOLLOWER
+                        self.leader_id = None
+                        self._reset_election_timer()
+                        return []
+                    self._heard = set()
+                    self._quorum_elapsed = 0
             self._since_heartbeat += 1
             if self._since_heartbeat >= self.heartbeat_interval:
                 return self._broadcast_append()
@@ -243,6 +262,8 @@ class RaftNode:
         self.next_index = {p: self.last_index for p in self.peers}
         self.match_index = {p: 0 for p in self.peers}
         self.match_index[self.id] = self.last_index
+        self._heard = set()
+        self._quorum_elapsed = 0
         if not self.peers:
             self._advance_commit()
         return self._broadcast_append()
@@ -307,6 +328,7 @@ class RaftNode:
         if self.role != LEADER or msg["term"] != self.current_term:
             return []
         peer = msg["src"]
+        self._heard.add(peer)
         if msg["success"]:
             if msg["match_index"] > self.match_index.get(peer, 0):
                 self.match_index[peer] = msg["match_index"]

@@ -14,6 +14,8 @@ def main(argv=None):
     p.add_argument("--nodes", type=int, default=5)
     p.add_argument("--prevote", action="store_true",
                    help="enable PreVote on every node")
+    p.add_argument("--checkquorum", action="store_true",
+                   help="leaders step down without a majority (CheckQuorum)")
     p.add_argument("--timeline", type=int, default=60,
                    help="max timeline lines to print (0 = none, -1 = all)")
     args = p.parse_args(argv)
@@ -25,10 +27,13 @@ def main(argv=None):
         p.error("--timeline must be -1 (all), 0 (none) or a positive count")
 
     cluster, report = SCENARIOS[args.scenario](seed=args.seed, n=args.nodes,
-                                               pre_vote=args.prevote)
+                                               pre_vote=args.prevote,
+                                               check_quorum=args.checkquorum)
     print("== raftlab scenario %r, seed %d, %d nodes%s, %d ticks =="
           % (args.scenario, args.seed, args.nodes,
-             ", prevote" if args.prevote else "", cluster.now))
+             "".join(", " + f for f, on in (("prevote", args.prevote),
+                                            ("checkquorum", args.checkquorum))
+                     if on), cluster.now))
     if args.timeline:
         rows = cluster.timeline
         limit = len(rows) if args.timeline < 0 else args.timeline
